@@ -150,8 +150,9 @@ activemq-data/
 *.sage.py
 
 # Environments
-.env
-.envrc
+.env*
+!.env.example
+!.env.*.example
 .venv
 env/
 venv/
@@ -221,3 +222,49 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Operating system files
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
+
+# Local editor settings and temporary files
+.idea/
+.vscode/
+*.tmp
+*.swp
+*~
+.tmp-*
+
+# Local logs and coverage reports
+logs/
+*-debug.log*
+coverage/
+
+# Private keys and local credential stores
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+.aws/
+.ssh/
+
+# Data
+data/raw/
+data/processed/
+*.sql.gz
+*.dump
+
+# ML / AI model artifacts
+artifacts/*
+!artifacts/.gitkeep
+*.pt
+*.pth
+*.safetensors
+*.joblib
+*.onnx
+*.pkl
+*.ckpt
