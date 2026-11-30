@@ -49,3 +49,21 @@ PowerShell에서는 `$env:ETL_MYSQL_INTEGRATION='1'`을 설정한 뒤 같은
 운영 테이블에 행을 넣지 않습니다.
 
 설계 결정과 후속 단계는 `PROJECT_CONTEXT.md`와 `DEVELOPMENT_PLAN.md`에 기록합니다.
+
+## 기본 통계 및 교차 분석
+
+`src/analytics/statistics.py`의 `Statistics`는 정보계 MySQL 연결을 받아
+결제·정산·입금·카드·간편결제 지표를 조회합니다. SQL에서 그룹별 집계를
+수행하고 동일 길이 기간 비교만 Python에서 계산합니다. 지표 정의와
+현재 계산할 수 없는 환불률의 이유는 `STATISTICS_METRICS.md`를 참고합니다.
+API 응답 형식은 아직 정하지 않았습니다.
+
+레포 루트의 Git Bash에서 통계용 MySQL 세션 임시 테이블 테스트를 실행할 때는
+다음 명령을 사용합니다. 운영 정보계 테이블에는 데이터를 적재하지 않습니다.
+
+```sh
+STATISTICS_MYSQL_INTEGRATION=1 python -m unittest discover -s tests -v
+```
+
+PowerShell에서는 `$env:STATISTICS_MYSQL_INTEGRATION='1'`을 설정한 뒤 같은
+`python -m unittest discover -s tests -v`를 실행합니다.

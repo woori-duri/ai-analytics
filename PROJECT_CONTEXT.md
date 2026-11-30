@@ -66,6 +66,6 @@ Python 3.12, FastAPI, MySQL 8.0.46 기반이다. 현재 Windows 로컬 MySQL과
 `.env`, 비밀값, Mock 원본, 실제 데이터, 생성 모델을 Git에 포함하지 않는다.
 
 `AGENTS.md`가 공식 개발 규칙이다. Python 파일과 주요 함수의 담당자 주석에는
-최윤하와 서울 기준 작업일을 적는다. 현재 기능 브랜치는 `feat/data/pipeline`,
+최윤하와 서울 기준 작업일을 적는다. 현재 기능 브랜치는 `feat/report/statistics`,
 PR 대상은 `dev`다. 사용자 확인 전에는 커밋, 푸시, PR 생성, 병합을 하지 않는다.
 새 세션에서는 `AGENTS.md`, 이 문서, `DEVELOPMENT_PLAN.md`, Git 상태를 먼저 확인한다.
