@@ -1,9 +1,339 @@
+# 담당자: 최윤하 | 날짜: 2026-12-01 | 기능: 정보계 통계를 Analytics API V2의 기본 조회 응답으로 제공한다.
+"""로컬 개발용 Analytics API V2 기본 통계 라우터."""
 
-from fastapi import FastAPI
+from datetime import date, timedelta
+from typing import Literal
 
-app = FastAPI(title="우리두리정산 AI Analytics")
+import pymysql
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from analytics.db import connect
+from analytics.statistics import PAYMENT_DIMENSIONS, Period, Statistics, fraction
+
+
+app = FastAPI(title="우리두리정산 AI Analytics", version="2.0.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["https://localhost:8443", "https://127.0.0.1:8443",
+                   "http://localhost:8443", "http://127.0.0.1:8443"],
+    allow_methods=["GET"],
+    allow_headers=["*"],
+)
+PREFIX = "/api/v1/analytics"
+Grain = Literal["DAY", "WEEK", "MONTH", "QUARTER"]
+Scope = Literal["ALL", "REAL", "SYNTHETIC", "UNKNOWN"]
+
+
+# 담당자: 최윤하 | 날짜: 2026-12-01 | 기능: 명세의 코드와 실패 사유 형태로 오류를 반환한다.
+def error(status, code, reason):
+    return JSONResponse(status_code=status, content={"code": code, "fail_reason": reason})
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_query(_request: Request, _exc: RequestValidationError):
+    return error(400, "INVALID_REQUEST", "요청 값 또는 기간이 올바르지 않습니다.")
+
+
+@app.exception_handler(HTTPException)
+async def http_error(_request: Request, exc: HTTPException):
+    return error(exc.status_code, "INVALID_REQUEST", str(exc.detail))
+
+
+# 담당자: 최윤하 | 날짜: 2026-12-01 | 기능: 조회 기간과 정보계에서 지원하는 필터를 검증한다.
+def make_period(start_date, end_date, platform_id=None, merchant_id=None, industry=None,
+                data_scope="ALL"):
+    if data_scope != "ALL":
+        raise HTTPException(400, "정보계에 data_scope 구분값이 없어 ALL만 조회할 수 있습니다.")
+    if any(value is not None and not value.strip()
+           for value in (platform_id, merchant_id, industry)):
+        raise HTTPException(400, "빈 필터 값은 사용할 수 없습니다.")
+    try:
+        return Period(start_date, end_date, industry, platform_id, merchant_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+# 담당자: 최윤하 | 날짜: 2026-12-01 | 기능: 요청별 정보계 연결을 닫고 DB 오류를 계약 형식으로 처리한다.
+def read_statistics(callback):
+    try:
+        connection = connect()
+    except (pymysql.MySQLError, ValueError):
+        return error(500, "INTERNAL_ERROR", "정보계 DB 조회에 실패했습니다.")
+    try:
+        with connection:
+            return jsonable_encoder(callback(Statistics(connection)))
+    except pymysql.MySQLError:
+        return error(500, "INTERNAL_ERROR", "정보계 DB 조회에 실패했습니다.")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+def amount(value):
+    return int(value) if value is not None else 0
+
+
+def percent(numerator, denominator):
+    ratio = fraction(numerator, denominator)
+    return float(ratio * 100) if ratio is not None else None
+
+
+# 담당자: 최윤하 | 날짜: 2026-12-01 | 기능: 기존 승인일 집계에서 매출과 직전 동일 길이 기간의 증감률을 구성한다.
+def sales(stats, period):
+    current = stats.payment_overview(period)
+    days = (period.end - period.start).days + 1
+    previous = Period(period.start - timedelta(days=days), period.start - timedelta(days=1),
+                      period.industry, period.platform_id, period.merchant_id)
+    prior = stats.payment_overview(previous)
+    gross, canceled = amount(current["approved_amount"]), amount(current["canceled_amount"])
+    prior_net = amount(prior["approved_amount"]) - amount(prior["canceled_amount"])
+    return {
+        "gross_sales": gross, "cancel_amount": canceled, "net_sales": gross - canceled,
+        "transaction_count": current["transaction_count"],
+        "cancel_count": current["canceled_count"] or 0,
+        "average_payment_amount": float(current["average_payment_amount"])
+        if current["average_payment_amount"] is not None else None,
+        "sales_growth_rate": percent(gross - canceled - prior_net, prior_net)
+        if prior_net > 0 else None,
+        "transaction_growth_rate": percent(
+            current["transaction_count"] - prior["transaction_count"],
+            prior["transaction_count"]),
+    }
+
+
+# 담당자: 최윤하 | 날짜: 2026-12-01 | 기능: 실제 결제가 있는 집계 구간을 V2 기간별 매출 목록으로 변환한다.
+def payment_items(stats, period, group_by):
+    rows = stats.payment_series(period, group_by.lower())
+    items = []
+    for row in rows:
+        start = row["period_start"]
+        if group_by == "DAY":
+            end = start
+        elif group_by == "WEEK":
+            end = start + timedelta(days=6)
+        elif group_by == "MONTH":
+            end = date(start.year + (start.month == 12), start.month % 12 + 1, 1) - timedelta(days=1)
+        else:
+            month = start.month + 3
+            end = date(start.year + (month > 12), (month - 1) % 12 + 1, 1) - timedelta(days=1)
+        selected = Period(max(start, period.start), min(end, period.end),
+                          period.industry, period.platform_id, period.merchant_id)
+        items.append({"period": start.isoformat(), **sales(stats, selected)})
+    return items
+
+
+def envelope(stats, items, table="analytics_payment"):
+    return {"items": items, "data_as_of": stats.data_as_of(table)}
+
+
+# 담당자: 최윤하 | 날짜: 2026-12-01 | 기능: 예정과 성공 지급의 서로 다른 기준일을 V2 정산 시계열로 결합한다.
+def settlement_items(stats, period, group_by, recipient_type=None):
+    result = stats.settlement_series(period, group_by.lower(), recipient_type)
+    rows = {}
+    for row in result["scheduled"]:
+        rows[row["period_start"]] = {
+            "period": row["period_start"].isoformat(),
+            "scheduled_amount": amount(row["scheduled_amount"]),
+            "paid_amount": 0, "settlement_count": row["scheduled_count"],
+            "completion_rate": None, "outstanding_amount": None, "delayed_count": None,
+            "held_amount": amount(row["held_amount"]), "platform_fee_amount": None,
+            "pg_fee_amount": None,
+        }
+    for row in result["completed"]:
+        item = rows.setdefault(row["period_start"], {
+            "period": row["period_start"].isoformat(), "scheduled_amount": 0,
+            "paid_amount": 0, "settlement_count": 0, "completion_rate": None,
+            "outstanding_amount": None, "delayed_count": None, "held_amount": None,
+            "platform_fee_amount": None, "pg_fee_amount": None,
+        })
+        item["paid_amount"] = amount(row["paid_amount"])
+        item["platform_fee_amount"] = amount(row["platform_fee_amount"])
+    return [rows[key] for key in sorted(rows)]
 
 
 @app.get("/health")
 def health_check():
     return {"status": "ok"}
+
+
+@app.get(PREFIX + "/summary")
+def summary(start_date: date, end_date: date, platform_id: str | None = None,
+            merchant_id: str | None = None):
+    period = make_period(start_date, end_date, platform_id, merchant_id)
+
+    def build(stats):
+        result = stats.settlement_summary(period)
+        scheduled, completed = result["scheduled"], result["completed"]
+        return {
+            "sales": sales(stats, period),
+            "settlements": {
+                "scheduled_amount": amount(scheduled["scheduled_amount"]),
+                "paid_amount": amount(completed["paid_amount"]),
+                "settlement_count": scheduled["scheduled_count"],
+                "completion_rate": None, "outstanding_amount": None,
+                "delayed_count": None,
+                "held_amount": amount(scheduled["held_amount"])
+                if scheduled["scheduled_count"] else None,
+                "platform_fee_amount": amount(completed["platform_fee_paid_amount"])
+                if completed["paid_count"] else None,
+                "pg_fee_amount": None,
+            },
+            "data_as_of": stats.data_as_of("analytics_payment", "analytics_settlement"),
+        }
+
+    return read_statistics(build)
+
+
+@app.get(PREFIX + "/payments")
+def payments(start_date: date, end_date: date, platform_id: str | None = None,
+             merchant_id: str | None = None, industry: str | None = None,
+             data_scope: Scope = "ALL", group_by: Grain = "DAY"):
+    period = make_period(start_date, end_date, platform_id, merchant_id, industry, data_scope)
+    return read_statistics(lambda stats: envelope(stats, payment_items(stats, period, group_by)))
+
+
+@app.get(PREFIX + "/settlements")
+def settlements(start_date: date, end_date: date, platform_id: str | None = None,
+                merchant_id: str | None = None, group_by: Grain = "DAY",
+                recipient_type: Literal["PLATFORM", "MERCHANT"] | None = None):
+    period = make_period(start_date, end_date, platform_id, merchant_id)
+    return read_statistics(lambda stats: envelope(
+        stats, settlement_items(stats, period, group_by, recipient_type), "analytics_settlement"))
+
+
+@app.get(PREFIX + "/deposits")
+def deposits(start_date: date, end_date: date, platform_id: str | None = None,
+             pg_id: str | None = None):
+    period = make_period(start_date, end_date, platform_id)
+    if pg_id is not None and not pg_id.strip():
+        raise HTTPException(400, "빈 pg_id는 사용할 수 없습니다.")
+
+    def build(stats):
+        rows = stats.deposit_by_pg(period, pg_id)
+        return envelope(stats, [{
+            "pg_id": row["pg_id"],
+            "deposit_amount": amount(row["deposit_amount"]),
+            "reserved_amount": amount(row["reserved_amount"]),
+            "paid_amount": amount(row["paid_amount"]),
+            "returned_amount": amount(row["returned_amount"]),
+            "unsettled_amount": amount(row["unsettled_amount"])
+            if row["unsettled_amount"] is not None else None,
+            "available_amount": amount(row["available_amount"])
+            if row["available_amount"] is not None else None,
+            "payment_count": None,
+        } for row in rows], "analytics_deposit")
+
+    return read_statistics(build)
+
+
+# 담당자: 최윤하 | 날짜: 2026-12-01 | 기능: 산업·플랫폼·입점사별 기존 결제 집계를 V2 목록으로 변환한다.
+def grouped_sales(stats, period, dimensions):
+    items = []
+    for row in stats.cross_analysis(period, dimensions):
+        values = {name: row[name] for name in dimensions}
+        if any(value is None for value in values.values()):
+            continue
+        selected = Period(period.start, period.end, values.get("industry", period.industry),
+                          values.get("platform_id", period.platform_id),
+                          values.get("merchant_id", period.merchant_id))
+        items.append({**values, **sales(stats, selected)})
+    return items
+
+
+@app.get(PREFIX + "/industries")
+def industries(start_date: date, end_date: date, platform_id: str | None = None,
+               merchant_id: str | None = None, industry: str | None = None,
+               data_scope: Scope = "ALL"):
+    period = make_period(start_date, end_date, platform_id, merchant_id, industry, data_scope)
+    return read_statistics(lambda stats: envelope(
+        stats, grouped_sales(stats, period, ("industry",))))
+
+
+@app.get(PREFIX + "/platforms")
+def platforms(start_date: date, end_date: date, platform_id: str | None = None,
+              industry: str | None = None, data_scope: Scope = "ALL"):
+    period = make_period(start_date, end_date, platform_id, industry=industry,
+                         data_scope=data_scope)
+    return read_statistics(lambda stats: envelope(
+        stats, grouped_sales(stats, period, ("platform_id",))))
+
+
+@app.get(PREFIX + "/merchants")
+def merchants(start_date: date, end_date: date, platform_id: str | None = None,
+              industry: str | None = None, data_scope: Scope = "ALL"):
+    period = make_period(start_date, end_date, platform_id, industry=industry,
+                         data_scope=data_scope)
+    return read_statistics(lambda stats: envelope(
+        stats, grouped_sales(stats, period, ("platform_id", "merchant_id"))))
+
+
+@app.get(PREFIX + "/merchants/{merchant_id}/sales")
+def merchant_sales(merchant_id: str, start_date: date, end_date: date,
+                   platform_id: str | None = None, group_by: Grain = "DAY"):
+    period = make_period(start_date, end_date, platform_id, merchant_id)
+    return read_statistics(lambda stats: envelope(stats, payment_items(stats, period, group_by)))
+
+
+@app.get(PREFIX + "/merchants/{merchant_id}/settlements")
+def merchant_settlements(merchant_id: str, start_date: date, end_date: date,
+                         platform_id: str | None = None, group_by: Grain = "DAY"):
+    period = make_period(start_date, end_date, platform_id, merchant_id)
+    return read_statistics(lambda stats: envelope(
+        stats, settlement_items(stats, period, group_by), "analytics_settlement"))
+
+
+@app.get(PREFIX + "/payment-methods")
+def payment_methods(start_date: date, end_date: date, platform_id: str | None = None,
+                    merchant_id: str | None = None, industry: str | None = None,
+                    data_scope: Scope = "ALL"):
+    period = make_period(start_date, end_date, platform_id, merchant_id, industry, data_scope)
+
+    def build(stats):
+        rows = stats.cross_analysis(period, ("payment_method",))
+        total = sum(row["transaction_count"] for row in rows)
+        return envelope(stats, [{
+            "payment_method": row["payment_method"],
+            "transaction_count": row["transaction_count"],
+            "gross_sales": amount(row["approved_amount"]),
+            "share_rate": percent(row["transaction_count"], total),
+        } for row in rows])
+
+    return read_statistics(build)
+
+
+@app.get(PREFIX + "/breakdown")
+def breakdown(start_date: date, end_date: date,
+              group_by: list[str] = Query(..., min_length=1, max_length=2),
+              platform_id: str | None = None, merchant_id: str | None = None,
+              industry: str | None = None, data_scope: Scope = "ALL",
+              region: str | None = None, hour: int | None = None,
+              weekday: str | None = None, payment_method: str | None = None,
+              card_issuer: str | None = None, card_type: str | None = None,
+              card_owner_type: str | None = None, installment_months: int | None = None,
+              easy_pay_provider: str | None = None, channel: str | None = None):
+    period = make_period(start_date, end_date, platform_id, merchant_id, industry, data_scope)
+    unsupported = (region, hour, weekday, payment_method, card_issuer, card_type,
+                   card_owner_type, installment_months, easy_pay_provider, channel)
+    if any(value is not None for value in unsupported):
+        raise HTTPException(400, "요청한 교차 분석 필터는 현재 통계 모듈에서 지원하지 않습니다.")
+    if len(set(group_by)) != len(group_by) or any(x not in PAYMENT_DIMENSIONS for x in group_by):
+        raise HTTPException(400, "지원하지 않는 교차 분석 차원입니다.")
+
+    def build(stats):
+        rows = stats.cross_analysis(period, group_by)
+        total = sum(row["transaction_count"] for row in rows)
+        return envelope(stats, [{
+            "dimension_values": [{"dimension": name,
+                                  "value": str(row[name]) if row[name] is not None else None}
+                                 for name in group_by],
+            "transaction_count": row["transaction_count"],
+            "gross_sales": amount(row["approved_amount"]),
+            "share_rate": percent(row["transaction_count"], total),
+            "average_payment_amount": float(row["average_payment_amount"])
+            if row["average_payment_amount"] is not None else None,
+        } for row in rows])
+
+    return read_statistics(build)

@@ -1,4 +1,4 @@
-# 담당자: 최윤하 | 날짜: 2026-11-30 | 기능: MySQL 세션 임시 정보계 데이터로 통계·교차 분석의 실제 SQL 결과를 검증한다.
+# 담당자: 최윤하 | 날짜: 2026-12-01 | 기능: MySQL 세션 임시 정보계 데이터로 통계·시계열·교차 분석의 실제 SQL 결과를 검증한다.
 """STATISTICS_MYSQL_INTEGRATION=1에서만 실행하는 읽기 전용 통계 연동 테스트."""
 
 import os
@@ -124,7 +124,7 @@ def seed(cursor):
 @unittest.skipUnless(os.getenv("STATISTICS_MYSQL_INTEGRATION") == "1",
                      "MySQL 통계 연동 테스트 비활성")
 class StatisticsMySqlTests(unittest.TestCase):
-    # 담당자: 최윤하 | 날짜: 2026-11-30 | 기능: 합성 결제·정산·입금으로 집계 기준과 교차 분석 결과를 검증한다.
+    # 담당자: 최윤하 | 날짜: 2026-12-01 | 기능: 합성 결제·정산·입금으로 집계 기준과 API용 시계열 결과를 검증한다.
     def test_all_metrics_and_cross_analysis(self):
         with connect() as connection:
             with connection.cursor() as cursor:
@@ -165,9 +165,13 @@ class StatisticsMySqlTests(unittest.TestCase):
             self.assertEqual(settlement["completed"]["paid_amount"], Decimal(100))
             self.assertEqual(settlement["completed"]["platform_fee_paid_amount"],
                              Decimal(20))
+            series = stats.settlement_series(period, "month")
+            self.assertEqual(series["scheduled"][0]["scheduled_count"], 3)
+            self.assertEqual(series["completed"][0]["paid_amount"], Decimal(100))
             deposits = stats.deposit_summary(period)
             self.assertEqual(deposits["deposited_amount"], Decimal(500))
             self.assertEqual(deposits["matched_available_amount"], Decimal(200))
+            self.assertEqual(stats.deposit_by_pg(period)[0]["deposit_amount"], Decimal(500))
             issuer = stats.issuer_share(period)
             self.assertEqual(issuer["known_issuer_count"], 2)
             self.assertEqual(issuer["issuers"][-1]["count_share"], Decimal(1) / 2)

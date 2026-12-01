@@ -1,4 +1,4 @@
-# 담당자: 최윤하 | 날짜: 2026-11-30 | 기능: 정보계 결제·정산·입금에서 재사용 가능한 기간별 통계와 교차 지표를 계산한다.
+# 담당자: 최윤하 | 날짜: 2026-12-01 | 기능: 정보계 결제·정산·입금에서 기간별 통계와 시계열 및 교차 지표를 조회한다.
 """정보계 집계 함수. 반환값은 내부 분석 결과이며 HTTP 응답 계약은 아니다."""
 
 from dataclasses import dataclass
@@ -24,6 +24,7 @@ PAYMENT_DIMENSIONS = {
     "card_issuer": "p.card_issuer",
     "card_type": "p.card_type",
     "card_owner_type": "p.card_owner_type",
+    "installment_months": "p.installment_months",
     "easy_pay_provider": "p.easy_pay_provider",
     "weekday": "WEEKDAY(DATE_ADD(p.payment_at, INTERVAL 9 HOUR))",
     "hour": "HOUR(DATE_ADD(p.payment_at, INTERVAL 9 HOUR))",
@@ -63,6 +64,17 @@ class Statistics:
         with self.connection.cursor() as cursor:
             cursor.execute(sql, params)
             return list(cursor.fetchall())
+
+    # 담당자: 최윤하 | 날짜: 2026-12-01 | 기능: 정보계 테이블의 마지막 적재 시각을 UTC 기준으로 반환한다.
+    def data_as_of(self, *tables):
+        allowed = {"analytics_payment", "analytics_settlement", "analytics_deposit"}
+        if not tables or any(table not in allowed for table in tables):
+            raise ValueError("지원하지 않는 정보계 테이블입니다")
+        values = [self._fetch(
+            f"SELECT MAX(loaded_at) AS loaded_at FROM bank_analytics_db.{table}", ()
+        )[0]["loaded_at"] for table in tables]
+        latest = max((value for value in values if value is not None), default=None)
+        return latest.isoformat() + "Z" if latest is not None else None
 
     # 담당자: 최윤하 | 날짜: 2026-11-30 | 기능: 허용된 정보계 차원과 기간만 매개변수화해 SQL 필터를 구성한다.
     def _where(self, period, alias, day_expression, *, merchant=True):
@@ -215,6 +227,42 @@ class Statistics:
         """, completed_params)[0]
         return {"scheduled": scheduled, "completed": completed}
 
+    # 담당자: 최윤하 | 날짜: 2026-12-01 | 기능: 정산 예정일과 성공 지급일을 분리해 지정 단위별 집계를 반환한다.
+    def settlement_series(self, period, grain="day", recipient_type=None):
+        if recipient_type not in (None, "PLATFORM", "MERCHANT"):
+            raise ValueError("지원하지 않는 정산 수취 유형입니다")
+        scheduled_day = "DATE(DATE_ADD(s.scheduled_at, INTERVAL 9 HOUR))"
+        completed_day = "DATE(DATE_ADD(s.completed_at, INTERVAL 9 HOUR))"
+        scheduled_bucket = self._bucket(scheduled_day, grain)
+        completed_bucket = self._bucket(completed_day, grain)
+        scheduled_where, scheduled_params = self._where(period, "s", scheduled_day)
+        completed_where, completed_params = self._where(period, "s", completed_day)
+        if recipient_type:
+            scheduled_where += " AND s.recipient_type=%s"
+            completed_where += " AND s.recipient_type=%s"
+            scheduled_params.append(recipient_type)
+            completed_params.append(recipient_type)
+        scheduled = self._fetch(f"""
+            SELECT {scheduled_bucket} AS period_start,
+                   COUNT(*) AS scheduled_count,
+                   SUM(s.scheduled_amount) AS scheduled_amount,
+                   SUM(CASE WHEN s.payout_status='HELD'
+                            THEN s.scheduled_amount ELSE 0 END) AS held_amount
+            FROM bank_analytics_db.analytics_settlement s
+            WHERE {scheduled_where}
+            GROUP BY period_start ORDER BY period_start
+        """, scheduled_params)
+        completed = self._fetch(f"""
+            SELECT {completed_bucket} AS period_start,
+                   COUNT(*) AS paid_count, SUM(s.paid_amount) AS paid_amount,
+                   SUM(CASE WHEN s.recipient_type='PLATFORM'
+                            THEN s.paid_amount ELSE 0 END) AS platform_fee_amount
+            FROM bank_analytics_db.analytics_settlement s
+            WHERE {completed_where} AND s.transfer_status='SUCCEEDED'
+            GROUP BY period_start ORDER BY period_start
+        """, completed_params)
+        return {"scheduled": scheduled, "completed": completed}
+
     # 담당자: 최윤하 | 날짜: 2026-11-30 | 기능: 성공 입금 집단의 원금과 현재 예약·지급·반환·가용 잔액을 구분해 집계한다.
     def deposit_summary(self, period):
         day = "DATE(DATE_ADD(d.deposited_at, INTERVAL 9 HOUR))"
@@ -231,6 +279,27 @@ class Statistics:
             FROM bank_analytics_db.analytics_deposit d
             WHERE {where} AND d.deposit_status='SUCCEEDED'
         """, params)[0]
+
+    # 담당자: 최윤하 | 날짜: 2026-12-01 | 기능: 성공한 PG 입금을 PG별로 묶어 실제 입금 및 현재 자금 상태를 집계한다.
+    def deposit_by_pg(self, period, pg_id=None):
+        if period.industry is not None or period.merchant_id is not None:
+            raise ValueError("입금 분석에는 업종·입점사 필터를 적용할 수 없습니다")
+        day = "DATE(DATE_ADD(d.deposited_at, INTERVAL 9 HOUR))"
+        where, params = self._where(period, "d", day, merchant=False)
+        if pg_id is not None:
+            where += " AND d.pg_id=%s"
+            params.append(pg_id)
+        return self._fetch(f"""
+            SELECT d.pg_id, SUM(d.deposit_amount) AS deposit_amount,
+                   SUM(d.reserved_amount) AS reserved_amount,
+                   SUM(d.paid_amount) AS paid_amount,
+                   SUM(d.returned_amount) AS returned_amount,
+                   SUM(d.unsettled_amount) AS unsettled_amount,
+                   SUM(d.available_amount) AS available_amount
+            FROM bank_analytics_db.analytics_deposit d
+            WHERE {where} AND d.deposit_status='SUCCEEDED'
+            GROUP BY d.pg_id ORDER BY d.pg_id
+        """, params)
 
     # 담당자: 최윤하 | 날짜: 2026-11-30 | 기능: 서울 기준 승인 요일과 시간별 결제 건수·금액을 집계한다.
     def payment_patterns(self, period):
