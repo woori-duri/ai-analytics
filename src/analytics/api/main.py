@@ -1,7 +1,8 @@
-# 담당자: 최윤하 | 날짜: 2026-12-01 | 기능: 정보계 통계를 Analytics API V2의 기본 조회 응답으로 제공한다.
+# 담당자: 최윤하 | 날짜: 2026-12-01 | 기능: 정보계 기본 통계와 저장된 미래 예측을 Analytics API V2로 제공한다.
 """로컬 개발용 Analytics API V2 기본 통계 라우터."""
 
 from datetime import date, timedelta
+import json
 from typing import Literal
 
 import pymysql
@@ -12,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from analytics.db import connect
+from analytics.forecast import ARTIFACTS, load_payments, predict_saved
 from analytics.statistics import PAYMENT_DIMENSIONS, Period, Statistics, fraction
 
 
@@ -337,3 +339,40 @@ def breakdown(start_date: date, end_date: date,
         } for row in rows])
 
     return read_statistics(build)
+
+
+# 담당자: 최윤하 | 날짜: 2026-12-01 | 기능: 저장된 예측 모델과 최신 정보계 데이터를 확인해 계약된 일별 예측 응답을 제공한다.
+@app.get(PREFIX + "/predictions")
+def predictions(start_date: date, end_date: date,
+                metric: Literal["GROSS_SALES", "TRANSACTION_COUNT"],
+                horizon_days: int = Query(7, ge=1, le=30),
+                platform_id: str | None = None, merchant_id: str | None = None,
+                industry: str | None = None, data_scope: Scope = "ALL"):
+    make_period(start_date, end_date, platform_id, merchant_id, industry, data_scope)
+    if horizon_days not in (7, 30):
+        raise HTTPException(400, "학습된 예측 기간은 7일과 30일입니다.")
+    if merchant_id is not None or (platform_id is not None and industry is not None):
+        return error(422, "INSUFFICIENT_DATA", "해당 복합 분석 단위의 학습 모델이 없습니다.")
+    path = ARTIFACTS / "models" / "metadata.json"
+    if not path.is_file():
+        return error(422, "INSUFFICIENT_DATA", "모델이 아직 학습되지 않았습니다.")
+    try:
+        metadata = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return error(500, "INTERNAL_ERROR", "모델 메타데이터를 읽을 수 없습니다.")
+    if (start_date.isoformat() != metadata["training_start_date"] or
+            end_date.isoformat() != metadata["training_end_date"]):
+        return error(422, "INSUFFICIENT_DATA",
+                     "요청 기간과 일치하는 저장 모델이 없습니다. 해당 기간으로 재학습이 필요합니다.")
+    unit_type = "PLATFORM" if platform_id else "INDUSTRY" if industry else "ALL"
+    unit_id = platform_id or industry
+    try:
+        frame = load_payments()
+        result = predict_saved(metadata, frame, unit_type, unit_id, metric, horizon_days)
+        return jsonable_encoder(result)
+    except pymysql.MySQLError:
+        return error(500, "INTERNAL_ERROR", "정보계 DB 조회에 실패했습니다.")
+    except ValueError as exc:
+        return error(422, "INSUFFICIENT_DATA", str(exc))
+    except (OSError, KeyError):
+        return error(500, "INTERNAL_ERROR", "저장된 모델을 읽을 수 없습니다.")

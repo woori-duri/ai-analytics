@@ -5,11 +5,13 @@ from datetime import date
 from decimal import Decimal
 from unittest import TestCase
 from unittest.mock import patch
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pymysql
 from fastapi import HTTPException
 
-from analytics.api.main import make_period, read_statistics, sales
+from analytics.api.main import make_period, predictions, read_statistics, sales
 
 
 class ApiTests(TestCase):
@@ -44,3 +46,13 @@ class ApiTests(TestCase):
             response = read_statistics(lambda _stats: None)
         self.assertEqual(response.status_code, 500)
         self.assertIn(b"INTERNAL_ERROR", response.body)
+
+    # 담당자: 최윤하 | 날짜: 2026-12-01 | 기능: 학습 전에는 임의 예측값 대신 데이터 부족 본문을 반환하는지 확인한다.
+    def test_prediction_without_model(self):
+        with TemporaryDirectory() as directory, patch(
+            "analytics.api.main.ARTIFACTS", Path(directory)
+        ):
+            response = predictions(date(2026, 6, 1), date(2026, 11, 27),
+                                   "GROSS_SALES", 7)
+        self.assertEqual(response.status_code, 422)
+        self.assertIn(b"INSUFFICIENT_DATA", response.body)
