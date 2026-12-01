@@ -1,4 +1,4 @@
-# 담당자: 최윤하 | 날짜: 2026-12-01 | 기능: 정보계 기본 통계와 저장된 미래 예측·이상징후를 Analytics API V2로 제공한다.
+# 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 정보계 기본 통계와 저장된 미래 예측·이상징후·군집 분석을 Analytics API V2로 제공한다.
 """로컬 개발용 Analytics API V2 기본 통계 라우터."""
 
 from datetime import date, timedelta
@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from analytics.db import connect
+from analytics.clustering_store import ClusteringArtifactError, read_report
 from analytics.anomaly import OUTPUT as ANOMALY_OUTPUT, source_as_of
 from analytics.forecast import ARTIFACTS, load_payments, predict_saved
 from analytics.statistics import PAYMENT_DIMENSIONS, Period, Statistics, fraction
@@ -442,3 +443,49 @@ def anomaly_detail(anomaly_id: str):
     return {key: item[key] for key in ("anomaly_id", "metric", "observed_value",
                                        "baseline_value", "score", "reason")} | {
         "model_version": metadata["model_version"], "data_as_of": metadata["data_as_of"]}
+
+
+# 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 저장된 최신 군집 리포트에서 공개 조회 필드와 분석 유형별 상세를 구성한다.
+def cluster_results(family):
+    try:
+        _, report = read_report(family)
+        if report["status"] == "insufficient_data":
+            return error(422, "INSUFFICIENT_DATA", "학습 데이터가 부족해 제공할 군집 결과가 없습니다.")
+        if report["status"] != "ready":
+            raise ValueError("알 수 없는 군집 학습 상태")
+
+        fields = ("cluster_id", "name", "count", "share", "numeric", "categorical_counts",
+                  "description", "insight")
+        if family == "merchant":
+            fields += ("merchants",)
+        result = {
+            "training_start_date": report["start_date"],
+            "training_end_date": report["end_date"],
+            "data_as_of": report["data_as_of"],
+            "model_version": report["run_id"],
+            "sample_count": report["rows"],
+            "items": [{key: cluster[key] for key in fields} for cluster in report["clusters"]],
+        }
+        if family == "payment":
+            result["industry_distribution"] = [
+                {"industry": row["industry"], "cluster_id": row["cluster"],
+                 "count": row["count"], "share_within_industry": row["share_within_industry"]}
+                for row in report["industry_distribution"]
+            ]
+        return JSONResponse(content=result)
+    except ClusteringArtifactError as exc:
+        if isinstance(exc.__cause__, FileNotFoundError):
+            return error(422, "INSUFFICIENT_DATA", "저장된 군집 결과가 없습니다. 배치 학습이 필요합니다.")
+        return error(500, "INTERNAL_ERROR", "저장된 군집 결과를 읽을 수 없습니다.")
+    except (KeyError, TypeError, ValueError):
+        return error(500, "INTERNAL_ERROR", "저장된 군집 결과를 읽을 수 없습니다.")
+
+
+@app.get(PREFIX + "/clusters/merchants", operation_id="get_merchant_clusters")
+def merchant_clusters():
+    return cluster_results("merchant")
+
+
+@app.get(PREFIX + "/clusters/payments", operation_id="get_payment_clusters")
+def payment_clusters():
+    return cluster_results("payment")

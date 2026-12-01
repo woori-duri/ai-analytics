@@ -4726,6 +4726,245 @@
         "x-design-status": "planned"
       }
     },
+    "/api/v1/analytics/clusters/merchants": {
+      "get": {
+        "summary": "입점사 군집 분석 결과 조회",
+        "deprecated": false,
+        "description": "최근 게시된 배치의 저장 결과를 조회한다. 비중은 0~1이며 군집 ID는 모델 버전 안에서 유효하다.",
+        "operationId": "get_merchant_clusters",
+        "tags": [
+          "정보계 - 교차 및 결제 패턴 분석"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "성공",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "training_start_date": {
+                  "type": "string",
+                  "format": "date",
+                  "description": "학습 데이터의 KST 시작일, 포함"
+                },
+                "training_end_date": {
+                  "type": "string",
+                  "format": "date",
+                  "description": "학습 데이터의 KST 종료일, 포함"
+                },
+                "data_as_of": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "저장 결과의 데이터 기준 시각, UTC"
+                },
+                "model_version": {
+                  "type": "string",
+                  "description": "군집 학습 배치 식별자"
+                },
+                "sample_count": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0,
+                  "description": "학습에 사용된 분석 대상 수"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/definitions/MerchantClusterItem"
+                  }
+                }
+              },
+              "required": [
+                "training_start_date",
+                "training_end_date",
+                "data_as_of",
+                "model_version",
+                "sample_count",
+                "items"
+              ]
+            }
+          },
+          "422": {
+            "description": "아직 학습되지 않았거나 제공할 저장 군집 결과가 없습니다.",
+            "headers": {},
+            "examples": {
+              "application/json": {
+                "code": "INSUFFICIENT_DATA",
+                "fail_reason": "저장된 군집 결과가 없습니다. 배치 학습이 필요합니다."
+              }
+            },
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "fail_reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "fail_reason"
+              ]
+            }
+          },
+          "500": {
+            "description": "저장 결과를 읽을 수 없거나 저장 형식이 올바르지 않습니다.",
+            "headers": {},
+            "examples": {
+              "application/json": {
+                "code": "INTERNAL_ERROR",
+                "fail_reason": "저장된 군집 결과를 읽을 수 없습니다."
+              }
+            },
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "fail_reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "fail_reason"
+              ]
+            }
+          }
+        },
+        "produces": [
+          "application/json"
+        ],
+        "security": [],
+        "x-design-status": "proposed"
+      }
+    },
+    "/api/v1/analytics/clusters/payments": {
+      "get": {
+        "summary": "개별 결제 패턴 군집 분석 결과 조회",
+        "deprecated": false,
+        "description": "최근 게시된 배치의 저장 결과를 조회한다. 비중은 0~1이며 군집 ID는 모델 버전 안에서 유효하다. 업종별 비중은 해당 업종의 전체 결제 건수를 기준으로 계산한다.",
+        "operationId": "get_payment_clusters",
+        "tags": [
+          "정보계 - 교차 및 결제 패턴 분석"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "성공",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "training_start_date": {
+                  "type": "string",
+                  "format": "date",
+                  "description": "학습 데이터의 KST 시작일, 포함"
+                },
+                "training_end_date": {
+                  "type": "string",
+                  "format": "date",
+                  "description": "학습 데이터의 KST 종료일, 포함"
+                },
+                "data_as_of": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "저장 결과의 데이터 기준 시각, UTC"
+                },
+                "model_version": {
+                  "type": "string",
+                  "description": "군집 학습 배치 식별자"
+                },
+                "sample_count": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0,
+                  "description": "학습에 사용된 분석 대상 수"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/definitions/PaymentClusterItem"
+                  }
+                },
+                "industry_distribution": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/definitions/PaymentClusterIndustryDistribution"
+                  }
+                }
+              },
+              "required": [
+                "training_start_date",
+                "training_end_date",
+                "data_as_of",
+                "model_version",
+                "sample_count",
+                "items",
+                "industry_distribution"
+              ]
+            }
+          },
+          "422": {
+            "description": "아직 학습되지 않았거나 제공할 저장 군집 결과가 없습니다.",
+            "headers": {},
+            "examples": {
+              "application/json": {
+                "code": "INSUFFICIENT_DATA",
+                "fail_reason": "저장된 군집 결과가 없습니다. 배치 학습이 필요합니다."
+              }
+            },
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "fail_reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "fail_reason"
+              ]
+            }
+          },
+          "500": {
+            "description": "저장 결과를 읽을 수 없거나 저장 형식이 올바르지 않습니다.",
+            "headers": {},
+            "examples": {
+              "application/json": {
+                "code": "INTERNAL_ERROR",
+                "fail_reason": "저장된 군집 결과를 읽을 수 없습니다."
+              }
+            },
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "fail_reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "fail_reason"
+              ]
+            }
+          }
+        },
+        "produces": [
+          "application/json"
+        ],
+        "security": [],
+        "x-design-status": "proposed"
+      }
+    },
     "/api/v1/analytics/anomalies": {
       "get": {
         "summary": "거래 패턴 이상징후 조회",
@@ -5759,7 +5998,211 @@
   },
   "security": [],
   "swagger": "2.0",
-  "definitions": {},
+  "definitions": {
+    "ClusterNumericSummary": {
+      "type": "object",
+      "properties": {
+        "valid_count": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0
+        },
+        "unit": {
+          "type": "string"
+        },
+        "mean": {
+          "type": "number",
+          "x-nullable": true
+        },
+        "median": {
+          "type": "number",
+          "x-nullable": true
+        },
+        "p25": {
+          "type": "number",
+          "x-nullable": true
+        },
+        "p75": {
+          "type": "number",
+          "x-nullable": true
+        }
+      },
+      "required": [
+        "valid_count",
+        "unit",
+        "mean",
+        "median",
+        "p25",
+        "p75"
+      ]
+    },
+    "MerchantClusterItem": {
+      "type": "object",
+      "properties": {
+        "cluster_id": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "count": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0
+        },
+        "share": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "numeric": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/ClusterNumericSummary"
+          }
+        },
+        "categorical_counts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        },
+        "description": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "insight": {
+          "type": "string"
+        },
+        "merchants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "platform_id": {
+                "type": "string"
+              },
+              "merchant_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "platform_id",
+              "merchant_id"
+            ]
+          }
+        }
+      },
+      "required": [
+        "cluster_id",
+        "name",
+        "count",
+        "share",
+        "numeric",
+        "categorical_counts",
+        "description",
+        "insight",
+        "merchants"
+      ]
+    },
+    "PaymentClusterItem": {
+      "type": "object",
+      "properties": {
+        "cluster_id": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "count": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0
+        },
+        "share": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "numeric": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/ClusterNumericSummary"
+          }
+        },
+        "categorical_counts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        },
+        "description": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "insight": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cluster_id",
+        "name",
+        "count",
+        "share",
+        "numeric",
+        "categorical_counts",
+        "description",
+        "insight"
+      ]
+    },
+    "PaymentClusterIndustryDistribution": {
+      "type": "object",
+      "properties": {
+        "industry": {
+          "type": "string"
+        },
+        "cluster_id": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0
+        },
+        "count": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0
+        },
+        "share_within_industry": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "industry",
+        "cluster_id",
+        "count",
+        "share_within_industry"
+      ]
+    }
+  },
   "securityDefinitions": {},
   "x-components": {
     "responses": {}
