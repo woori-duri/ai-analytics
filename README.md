@@ -67,3 +67,34 @@ STATISTICS_MYSQL_INTEGRATION=1 python -m unittest discover -s tests -v
 
 PowerShell에서는 `$env:STATISTICS_MYSQL_INTEGRATION='1'`을 설정한 뒤 같은
 `python -m unittest discover -s tests -v`를 실행합니다.
+
+## Mock 전체 데이터 Notebook 검증
+
+현재 브랜치에서 검증용 스키마 `analytics_mock_validation`만 생성·갱신합니다.
+PG·플랫폼 원천은 읽기 전용이며 은행 운영 대외계·정보계 테이블에는 적재하지
+않습니다. 데이터 수신 시뮬레이션과 ETL을 별도 실행하려면 다음을 사용합니다.
+
+```sh
+python -m pip install -r notebooks/requirements.txt
+python -m analytics.mock_validation
+```
+
+VS Code에서 이 폴더를 열고 Python 커널로 Windows는 `.venv/Scripts/python.exe`,
+macOS는 `.venv/bin/python`을 선택합니다. `notebooks/01_data_validation.ipynb`를
+첫 셀부터 실행해 원천·적재를 확인한 뒤 `02_statistics_eda.ipynb`를 실행합니다.
+두 파일은 각각 독립 실행 가능하며 검증용 수신·ETL을 재실행해도 중복 적재하지
+않습니다. 저장된 출력은 2026-12-01 로컬 Mock 실행 결과입니다.
+
+PowerShell에서 실제 Mock SQL 대조 통합 테스트는 아래처럼 실행합니다.
+
+```powershell
+$env:MOCK_VALIDATION='1'
+$env:ETL_MYSQL_INTEGRATION='1'
+$env:STATISTICS_MYSQL_INTEGRATION='1'
+python -m unittest discover -s tests -v
+```
+
+Mock 통합 검증에는 원천 두 DB 읽기 및 검증 스키마 생성·쓰기 권한이 필요합니다.
+원천에 없는 PG 수수료는 대외계 필수 열을 채우기 위한 검증용 0이며 분석 결과로
+사용하지 않습니다. 정산·지급·입금 완료 원천은 없으므로 해당 지표는 표시하지
+않습니다.

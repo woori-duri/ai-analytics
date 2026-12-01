@@ -1,4 +1,4 @@
-# 담당자: 최윤하 | 날짜: 2026-12-01 | 기능: 정보계 기본 통계와 저장된 미래 예측을 Analytics API V2로 제공한다.
+# 담당자: 최윤하 | 날짜: 2026-12-01 | 기능: 정보계 기본 통계와 저장된 미래 예측·이상징후를 Analytics API V2로 제공한다.
 """로컬 개발용 Analytics API V2 기본 통계 라우터."""
 
 from datetime import date, timedelta
@@ -13,8 +13,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from analytics.db import connect
+from analytics.anomaly import OUTPUT as ANOMALY_OUTPUT, source_as_of
 from analytics.forecast import ARTIFACTS, load_payments, predict_saved
 from analytics.statistics import PAYMENT_DIMENSIONS, Period, Statistics, fraction
+
+import pandas as pd
 
 
 app = FastAPI(title="우리두리정산 AI Analytics", version="2.0.0")
@@ -376,3 +379,66 @@ def predictions(start_date: date, end_date: date,
         return error(422, "INSUFFICIENT_DATA", str(exc))
     except (OSError, KeyError):
         return error(500, "INTERNAL_ERROR", "저장된 모델을 읽을 수 없습니다.")
+
+
+# 담당자: 최윤하 | 날짜: 2026-12-01 | 기능: 학습된 탐지 산출물과 실제 정보계 기준일을 확인해 API 응답을 구성한다.
+def anomaly_results():
+    path = ANOMALY_OUTPUT / "metadata.json"
+    if not path.is_file():
+        return None, None, error(422, "INSUFFICIENT_DATA", "이상징후 모델이 아직 학습되지 않았습니다.")
+    try:
+        metadata = json.loads(path.read_text(encoding="utf-8"))
+        if source_as_of() != metadata["data_as_of"]:
+            return None, None, error(422, "INSUFFICIENT_DATA", "정보계 데이터가 변경되어 재학습이 필요합니다.")
+        rows = pd.read_csv(ANOMALY_OUTPUT / "detections.csv")
+        return metadata, rows, None
+    except pymysql.MySQLError:
+        return None, None, error(500, "INTERNAL_ERROR", "정보계 DB 조회에 실패했습니다.")
+    except (OSError, ValueError, KeyError):
+        return None, None, error(500, "INTERNAL_ERROR", "이상징후 산출물을 읽을 수 없습니다.")
+
+
+def anomaly_item(row):
+    return {"anomaly_id": str(row.anomaly_id), "detected_at": row.detected_at,
+            "platform_id": str(row.platform_id),
+            "merchant_id": None if pd.isna(row.merchant_id) else str(row.merchant_id),
+            "metric": row.metric, "observed_value": float(row.observed_value),
+            "baseline_value": None if pd.isna(row.baseline_value) else float(row.baseline_value),
+            "score": float(row.score), "reason": row.reason}
+
+
+# 담당자: 최윤하 | 날짜: 2026-12-01 | 기능: V2 기간·플랫폼·입점사·업종 필터로 실제 DB 기반 탐지 목록을 반환한다.
+@app.get(PREFIX + "/anomalies")
+def anomalies(start_date: date, end_date: date, platform_id: str | None = None,
+              merchant_id: str | None = None, industry: str | None = None,
+              data_scope: Scope = "ALL"):
+    make_period(start_date, end_date, platform_id, merchant_id, industry, data_scope)
+    if merchant_id and not platform_id:
+        raise HTTPException(400, "입점사 조회에는 플랫폼 코드가 필요합니다.")
+    metadata, rows, failure = anomaly_results()
+    if failure is not None:
+        return failure
+    kst_day = (pd.to_datetime(rows.detected_at, utc=True) + pd.Timedelta(hours=9)).dt.date
+    rows = rows.loc[(kst_day >= start_date) & (kst_day <= end_date)]
+    for column, value in (("platform_id", platform_id), ("merchant_id", merchant_id),
+                          ("industry", industry)):
+        if value is not None:
+            rows = rows.loc[rows[column] == value]
+    return {"items": [anomaly_item(row) for row in rows.itertuples(index=False)],
+            "model_version": metadata["model_version"],
+            "data_as_of": metadata["data_as_of"]}
+
+
+# 담당자: 최윤하 | 날짜: 2026-12-01 | 기능: V2 탐지 ID로 실제 저장 결과의 근거와 점수를 조회한다.
+@app.get(PREFIX + "/anomalies/{anomaly_id}")
+def anomaly_detail(anomaly_id: str):
+    metadata, rows, failure = anomaly_results()
+    if failure is not None:
+        return failure
+    selected = rows.loc[rows.anomaly_id == anomaly_id]
+    if selected.empty:
+        return error(404, "NOT_FOUND", "이상징후를 찾을 수 없습니다.")
+    item = anomaly_item(selected.iloc[0])
+    return {key: item[key] for key in ("anomaly_id", "metric", "observed_value",
+                                       "baseline_value", "score", "reason")} | {
+        "model_version": metadata["model_version"], "data_as_of": metadata["data_as_of"]}
