@@ -1,15 +1,89 @@
-# 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 동일 조건 평가의 구조화 성공과 유형·도구·인자 오류를 분리 집계한다.
+# 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 평가 조건별 중간 결과를 보호하고 구조화 정확도와 비교 그래프를 집계한다.
 """자연어 평가는 원문을 남기고 수치화하지 않는다."""
 
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import math
+import os
 from pathlib import Path
 from statistics import mean
 
 from analytics.llm.contracts import ContractError, DIMENSIONS, METRICS, parse_response
+
+
+# 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 로컬 원본 모델과 Adapter 파일 내용을 해시해 평가 재개 조건을 고정한다.
+def file_tree_sha256(directory: str | Path) -> str:
+    root = Path(directory).expanduser().resolve()
+    if not root.is_dir():
+        raise FileNotFoundError(f"모델 디렉터리가 없습니다: {root}")
+    digest = hashlib.sha256()
+    files = sorted(path for path in root.rglob("*") if path.is_file())
+    if not files:
+        raise ValueError(f"모델 파일이 없습니다: {root}")
+    for path in files:
+        digest.update(path.relative_to(root).as_posix().encode("utf-8") + b"\0")
+        digest.update(str(path.stat().st_size).encode("ascii") + b"\0")
+        with path.open("rb") as handle:
+            while block := handle.read(8 * 1024 * 1024):
+                digest.update(block)
+    return digest.hexdigest()
+
+
+# 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 모델·데이터·계약·생성 옵션의 재개 식별자를 만든다.
+def evaluation_identity(rows: list[dict], model_path: str | Path, adapter_path: str | Path | None,
+                        eval_split: str, seed: int, max_new_tokens: int, generation: dict) -> dict:
+    model = Path(model_path).expanduser().resolve()
+    adapter = Path(adapter_path).expanduser().resolve() if adapter_path is not None else None
+    return {"version": 1, "model_path": str(model), "model_sha256": file_tree_sha256(model),
+            "adapter_path": str(adapter) if adapter else None,
+            "adapter_sha256": file_tree_sha256(adapter) if adapter else None,
+            "dataset_sha256": hashlib.sha256(json.dumps(rows, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest(),
+            "contract_sha256": hashlib.sha256(Path(__file__).with_name("contracts.py").read_bytes()).hexdigest(),
+            "eval_split": eval_split, "seed": seed, "max_new_tokens": max_new_tokens,
+            "generation": generation, "total": len(rows)}
+
+
+# 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 완료 결과를 보호하고 동일 식별자의 순서대로 저장된 문항만 재개한다.
+def open_evaluation_checkpoint(run_dir: str | Path, prefix: str, rows: list[dict],
+                               identity: dict, resume: bool) -> tuple[Path, list[dict], dict | None]:
+    base = Path(run_dir)
+    manifest = base / f"{prefix}_progress.json"
+    partial = base / f"{prefix}_partial.jsonl"
+    completed = (base / f"{prefix}_predictions.jsonl", base / f"{prefix}_metrics.json")
+    if any(path.exists() for path in completed):
+        raise FileExistsError(f"완료된 평가 결과를 덮어쓰지 않습니다: {prefix}")
+    if resume:
+        if not manifest.is_file() or not partial.is_file():
+            raise FileNotFoundError("재개할 평가 체크포인트가 없습니다.")
+        saved = json.loads(manifest.read_text(encoding="utf-8"))
+        if saved != identity:
+            raise ValueError("모델·데이터·프롬프트·생성 설정이 기존 평가와 다릅니다.")
+        records = [json.loads(line) for line in partial.read_text(encoding="utf-8").splitlines()]
+        if len(records) > len(rows) or any(record.get("prediction", {}).get("id") != rows[index]["id"]
+                                           or not isinstance(record.get("rng_state"), dict)
+                                           for index, record in enumerate(records)):
+            raise ValueError("중간 평가 결과의 문항 순서 또는 RNG 상태가 올바르지 않습니다.")
+        return partial, [record["prediction"] for record in records], records[-1]["rng_state"] if records else None
+    if manifest.exists() or partial.exists():
+        raise FileExistsError("기존 중간 결과가 있습니다. 조건을 확인하고 --resume을 사용하세요.")
+    base.mkdir(parents=True, exist_ok=True)
+    with manifest.open("x", encoding="utf-8") as handle:
+        json.dump(identity, handle, ensure_ascii=False, indent=2)
+        handle.flush()
+        os.fsync(handle.fileno())
+    partial.open("x", encoding="utf-8").close()
+    return partial, [], None
+
+
+# 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 문항별 출력과 다음 생성에 필요한 RNG 상태를 즉시 디스크에 확정한다.
+def append_evaluation_checkpoint(path: Path, prediction: dict, rng_state: dict) -> None:
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps({"prediction": prediction, "rng_state": rng_state}, ensure_ascii=False) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
 
 
 # 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 관측된 성공 건수와 적용 가능한 표본 수를 함께 저장한다.
@@ -156,16 +230,22 @@ def score_predictions(rows: list[dict], predictions: list[dict]) -> dict:
     }
 
 
-# 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 동일한 실험의 실제 측정 지표만 CSV와 비교 그래프로 저장한다.
-def compare_metrics(run_dir: str | Path) -> None:
+# 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: Validation과 Test의 실제 측정 지표를 분리된 CSV와 비교 그래프로 저장한다.
+def compare_metrics(run_dir: str | Path, eval_split: str = "test") -> None:
+    if eval_split not in {"validation", "test"}:
+        raise ValueError("비교 분할은 validation 또는 test여야 합니다.")
     base = Path(run_dir)
-    baseline = json.loads((base / "baseline_metrics.json").read_text(encoding="utf-8"))
-    finetuned = json.loads((base / "finetuned_metrics.json").read_text(encoding="utf-8"))
+    suffix = "_validation" if eval_split == "validation" else ""
+    output_prefix = "validation_" if eval_split == "validation" else ""
+    baseline = json.loads((base / f"baseline{suffix}_metrics.json").read_text(encoding="utf-8"))
+    finetuned = json.loads((base / f"finetuned{suffix}_metrics.json").read_text(encoding="utf-8"))
     for key in ("model_path", "seed", "max_new_tokens", "generation",
                 "test_sha256", "contract_sha256"):
         if baseline[key] != finetuned[key]:
             raise ValueError(f"평가 조건이 일치하지 않습니다: {key}")
-    outputs = [base / name for name in ("evaluation_comparison.csv", "evaluation_comparison.png",
+    if baseline.get("eval_split", eval_split) != eval_split or finetuned.get("eval_split", eval_split) != eval_split:
+        raise ValueError("평가 분할이 비교 요청과 다릅니다.")
+    outputs = [base / f"{output_prefix}{name}" for name in ("evaluation_comparison.csv", "evaluation_comparison.png",
                                        "tool_accuracy.csv", "tool_accuracy.png",
                                        "category_accuracy.csv", "category_accuracy.png",
                                        "error_distribution.csv", "error_distribution.png")]
@@ -173,7 +253,7 @@ def compare_metrics(run_dir: str | Path) -> None:
         raise FileExistsError("기존 비교 결과를 덮어쓰지 않습니다.")
     names = [key for key, value in baseline.items()
              if isinstance(value, dict) and "success" in value and value.get("value") is not None]
-    with (base / "evaluation_comparison.csv").open("w", newline="", encoding="utf-8") as handle:
+    with (base / f"{output_prefix}evaluation_comparison.csv").open("x", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
         writer.writerow(["metric", "baseline", "finetuned", "baseline_n", "finetuned_n"])
         for name in names:
@@ -190,11 +270,11 @@ def compare_metrics(run_dir: str | Path) -> None:
     ax.set_ylim(0, 1)
     ax.legend()
     fig.tight_layout()
-    fig.savefig(base / "evaluation_comparison.png", dpi=150)
+    fig.savefig(base / f"{output_prefix}evaluation_comparison.png", dpi=150)
     plt.close(fig)
     if baseline.get("by_tool") and finetuned.get("by_tool"):
         tool_names = sorted(set(baseline["by_tool"]) & set(finetuned["by_tool"]))
-        with (base / "tool_accuracy.csv").open("w", newline="", encoding="utf-8") as handle:
+        with (base / f"{output_prefix}tool_accuracy.csv").open("x", newline="", encoding="utf-8") as handle:
             writer = csv.writer(handle)
             writer.writerow(["tool", "baseline_selection", "finetuned_selection",
                              "baseline_arguments", "finetuned_arguments"])
@@ -211,12 +291,12 @@ def compare_metrics(run_dir: str | Path) -> None:
         ax.set_ylim(0, 1)
         ax.legend()
         fig.tight_layout()
-        fig.savefig(base / "tool_accuracy.png", dpi=150)
+        fig.savefig(base / f"{output_prefix}tool_accuracy.png", dpi=150)
         plt.close(fig)
     category_key = "by_category_intent_or_structure"
     if baseline.get(category_key) and finetuned.get(category_key):
         categories = sorted(set(baseline[category_key]) & set(finetuned[category_key]))
-        with (base / "category_accuracy.csv").open("w", newline="", encoding="utf-8") as handle:
+        with (base / f"{output_prefix}category_accuracy.csv").open("x", newline="", encoding="utf-8") as handle:
             writer = csv.writer(handle)
             writer.writerow(["category", "baseline", "finetuned"])
             for name in categories:
@@ -230,11 +310,11 @@ def compare_metrics(run_dir: str | Path) -> None:
         ax.set_ylim(0, 1)
         ax.legend()
         fig.tight_layout()
-        fig.savefig(base / "category_accuracy.png", dpi=150)
+        fig.savefig(base / f"{output_prefix}category_accuracy.png", dpi=150)
         plt.close(fig)
     error_names = ("required_argument_missing", "invalid_enum_output")
     if all(name in baseline and name in finetuned for name in error_names):
-        with (base / "error_distribution.csv").open("w", newline="", encoding="utf-8") as handle:
+        with (base / f"{output_prefix}error_distribution.csv").open("x", newline="", encoding="utf-8") as handle:
             writer = csv.writer(handle)
             writer.writerow(["error", "baseline_count", "finetuned_count"])
             for name in error_names:
@@ -246,5 +326,5 @@ def compare_metrics(run_dir: str | Path) -> None:
         ax.set_xticks(list(points), error_names, rotation=30, ha="right")
         ax.legend()
         fig.tight_layout()
-        fig.savefig(base / "error_distribution.png", dpi=150)
+        fig.savefig(base / f"{output_prefix}error_distribution.png", dpi=150)
         plt.close(fig)

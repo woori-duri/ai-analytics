@@ -1,9 +1,10 @@
-# 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 검증 배치 메모리를 제한하며 Validation Loss를 기록하는 QLoRA 학습을 실행한다.
+# 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 문항별 재개 가능한 생성 진행률과 검증 손실을 기록하며 QLoRA 학습을 실행한다.
 """GPU가 있는 온프레미스 서버에서만 가져오는 학습 의존성."""
 
 from __future__ import annotations
 
 import csv
+import base64
 import json
 from pathlib import Path
 import time
@@ -58,42 +59,66 @@ def load_model(model_path: str, torch):
     return model, tokenizer, dtype
 
 
-# 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 테스트 질문의 응답 시간과 GPU 피크를 기록하며 동일한 생성 설정으로 평가한다.
+# 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 생성 RNG를 복원하고 문항별 출력·속도·남은 시간을 표시하며 평가한다.
 def evaluate(model, tokenizer, rows: list[dict], torch, max_new_tokens: int, seed: int,
-             deterministic: bool = False) -> tuple[list[dict], dict]:
+             deterministic: bool = False, previous: list[dict] | None = None,
+             rng_state: dict | None = None, on_prediction=None) -> tuple[list[dict], dict]:
     from transformers import set_seed
+    from tqdm.auto import tqdm
     import psutil
     set_seed(seed)
+    if rng_state is not None:
+        torch.set_rng_state(torch.tensor(list(base64.b64decode(rng_state["cpu"])), dtype=torch.uint8))
+        torch.cuda.set_rng_state_all([
+            torch.tensor(list(base64.b64decode(state)), dtype=torch.uint8)
+            for state in rng_state["cuda"]
+        ])
     model.eval()
     process = psutil.Process()
     ram_before = process.memory_info().rss
-    predictions = []
-    for row in rows:
-        prompt = prompt_text(tokenizer, row["question"])
-        inputs = tokenizer(prompt, return_tensors="pt", add_special_tokens=False).to("cuda:0")
-        torch.cuda.reset_peak_memory_stats()
-        torch.cuda.synchronize()
-        started = time.perf_counter()
-        with torch.inference_mode():
-            generation = ({"do_sample": False} if deterministic else
-                          {"do_sample": True, "temperature": .7, "top_p": .8, "top_k": 20})
-            output = model.generate(**inputs, max_new_tokens=max_new_tokens,
-                                    **generation, pad_token_id=tokenizer.pad_token_id)
-        torch.cuda.synchronize()
-        elapsed = time.perf_counter() - started
-        generated = tokenizer.decode(output[0][inputs["input_ids"].shape[1]:],
-                                     skip_special_tokens=True).strip()
-        predictions.append({
-            "id": row["id"], "category": row["category"], "question": row["question"],
-            "expected": row["expected"], "output": generated,
-            "generated_tokens": int(output.shape[1] - inputs["input_ids"].shape[1]),
-            "finish_reason": "eos" if output[0, -1].item() == tokenizer.eos_token_id else "length_or_other",
-            "latency_seconds": elapsed,
-            "peak_allocated_vram_bytes": torch.cuda.max_memory_allocated(),
-            "peak_reserved_vram_bytes": torch.cuda.max_memory_reserved(),
-            "source": "LOCAL_MODEL_NO_DB",
-        })
-        del inputs, output
+    predictions = list(previous or [])
+    if len(predictions) > len(rows) or any(item["id"] != rows[index]["id"]
+                                            for index, item in enumerate(predictions)):
+        raise ValueError("재개 문항의 순서가 평가 데이터와 다릅니다.")
+    total_latency = sum(item["latency_seconds"] for item in predictions)
+    with tqdm(total=len(rows), initial=len(predictions), unit="문항", dynamic_ncols=True,
+              bar_format="{n_fmt}/{total_fmt} ({percentage:3.0f}%) |{bar}| {elapsed}<{remaining} {postfix}") as progress:
+        for row in rows[len(predictions):]:
+            progress.set_postfix_str(f"id={row['id']} avg={total_latency / len(predictions):.2f}s" if predictions else f"id={row['id']} avg=--")
+            prompt = prompt_text(tokenizer, row["question"])
+            inputs = tokenizer(prompt, return_tensors="pt", add_special_tokens=False).to("cuda:0")
+            torch.cuda.reset_peak_memory_stats()
+            torch.cuda.synchronize()
+            started = time.perf_counter()
+            with torch.inference_mode():
+                generation = ({"do_sample": False} if deterministic else
+                              {"do_sample": True, "temperature": .7, "top_p": .8, "top_k": 20})
+                output = model.generate(**inputs, max_new_tokens=max_new_tokens,
+                                        **generation, pad_token_id=tokenizer.pad_token_id)
+            torch.cuda.synchronize()
+            elapsed = time.perf_counter() - started
+            generated = tokenizer.decode(output[0][inputs["input_ids"].shape[1]:],
+                                         skip_special_tokens=True).strip()
+            prediction = {
+                "id": row["id"], "category": row["category"], "question": row["question"],
+                "expected": row["expected"], "output": generated,
+                "generated_tokens": int(output.shape[1] - inputs["input_ids"].shape[1]),
+                "finish_reason": "eos" if output[0, -1].item() == tokenizer.eos_token_id else "length_or_other",
+                "latency_seconds": elapsed,
+                "peak_allocated_vram_bytes": torch.cuda.max_memory_allocated(),
+                "peak_reserved_vram_bytes": torch.cuda.max_memory_reserved(),
+                "source": "LOCAL_MODEL_NO_DB",
+            }
+            if on_prediction is not None:
+                state = {"cpu": base64.b64encode(bytes(torch.get_rng_state().tolist())).decode("ascii"),
+                         "cuda": [base64.b64encode(bytes(item.tolist())).decode("ascii")
+                                  for item in torch.cuda.get_rng_state_all()]}
+                on_prediction(prediction, state)
+            predictions.append(prediction)
+            total_latency += elapsed
+            progress.update(1)
+            progress.set_postfix_str(f"id={row['id']} avg={total_latency / len(predictions):.2f}s")
+            del inputs, output
     metrics = score_predictions(rows, predictions)
     metrics["process_ram_bytes_before"] = ram_before
     metrics["process_ram_bytes_after"] = process.memory_info().rss
@@ -136,7 +161,7 @@ def train(model, tokenizer, train_rows: list[dict], validation_rows: list[dict],
         bf16=torch.cuda.is_bf16_supported(), fp16=not torch.cuda.is_bf16_supported(),
         seed=settings["seed"], data_seed=settings["seed"],
         logging_strategy="steps", logging_steps=1, logging_first_step=True,
-        save_strategy="no", eval_strategy="epoch", report_to="none",
+        save_strategy="no", eval_strategy="epoch", report_to="none", disable_tqdm=False,
     )
     trainer = SFTTrainer(model=model, args=args, train_dataset=train_data,
                          eval_dataset=valid_data, processing_class=tokenizer)

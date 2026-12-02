@@ -16,6 +16,7 @@ from analytics.db import connect
 from analytics.clustering_store import ClusteringArtifactError, read_report
 from analytics.anomaly import OUTPUT as ANOMALY_OUTPUT, source_as_of
 from analytics.forecast import ARTIFACTS, load_payments, predict_saved
+from analytics.public_fusion import predict_fusion
 from analytics.statistics import PAYMENT_DIMENSIONS, Period, Statistics, fraction
 
 import pandas as pd
@@ -163,6 +164,18 @@ def settlement_items(stats, period, group_by, recipient_type=None):
 @app.get("/health")
 def health_check():
     return {"status": "ok"}
+
+
+# 담당자: AI analytics | 날짜: 2026-12-02 | 기능: 상대 기간 조회 결과가 없을 때 실제 결제 데이터 보유 기간을 안내합니다.
+@app.get(PREFIX + "/coverage")
+def payment_coverage():
+    def build(stats):
+        row = stats._fetch("SELECT MIN(DATE(DATE_ADD(payment_at, INTERVAL 9 HOUR))) AS start_date, "
+                           "MAX(DATE(DATE_ADD(payment_at, INTERVAL 9 HOUR))) AS end_date "
+                           "FROM bank_analytics_db.analytics_payment", ())[0]
+        return {"start_date": row["start_date"].isoformat() if row["start_date"] else None,
+                "end_date": row["end_date"].isoformat() if row["end_date"] else None}
+    return read_statistics(build)
 
 
 @app.get(PREFIX + "/summary")
@@ -373,6 +386,13 @@ def predictions(start_date: date, end_date: date,
     try:
         frame = load_payments()
         result = predict_saved(metadata, frame, unit_type, unit_id, metric, horizon_days)
+        record = metadata['units'][f"{unit_type}:{unit_id or 'ALL'}"]['metrics'][metric]
+        result['evaluation'] = {
+            'selected_model': record['selected'][str(horizon_days)].get('model'),
+            'models': [{'model': name, **scores[str(horizon_days)]}
+                       for name, scores in record['models'].items()
+                       if scores.get(str(horizon_days))],
+        }
         return jsonable_encoder(result)
     except pymysql.MySQLError:
         return error(500, "INTERNAL_ERROR", "정보계 DB 조회에 실패했습니다.")
@@ -380,6 +400,31 @@ def predictions(start_date: date, end_date: date,
         return error(422, "INSUFFICIENT_DATA", str(exc))
     except (OSError, KeyError):
         return error(500, "INTERNAL_ERROR", "저장된 모델을 읽을 수 없습니다.")
+
+
+# 담당자: AI analytics | 날짜: 2026-12-02 | 기능: 저장된 공휴일·기상 융합 모델의 실제 예측 결과를 조회합니다.
+@app.get(PREFIX + "/public-fusion")
+def public_fusion_report(metric: Literal["GROSS_SALES", "TRANSACTION_COUNT"],
+                         horizon_days: int = Query(7)):
+    if horizon_days not in (7, 30):
+        raise HTTPException(400, "예측 기간은 7일 또는 30일이어야 합니다.")
+    path = ARTIFACTS / "models" / "metadata.json"
+    if not path.is_file():
+        return error(422, "INSUFFICIENT_DATA", "저장된 기본 예측 모델이 없습니다.")
+    try:
+        metadata = json.loads(path.read_text(encoding="utf-8"))
+        result = predict_fusion(metadata, load_payments(), metric, horizon_days)
+        if result is None:
+            return error(422, "INSUFFICIENT_DATA", "요청 지표의 저장된 공공데이터 융합 모델이 없습니다.")
+        manifest = json.loads((ARTIFACTS / 'public_data' / 'selection.json').read_text(encoding='utf-8'))
+        chosen = manifest['selection'][f'{metric}:{horizon_days}']
+        result['evaluation'] = {'variant': chosen['variant'], 'model': chosen['model'],
+                                'validation': chosen['validation'], 'test': chosen['test']}
+        return jsonable_encoder(result)
+    except pymysql.MySQLError:
+        return error(500, "INTERNAL_ERROR", "정보계 DB 조회에 실패했습니다.")
+    except (OSError, ValueError, KeyError):
+        return error(422, "INSUFFICIENT_DATA", "저장된 공공데이터 융합 결과를 읽을 수 없습니다.")
 
 
 # 담당자: 최윤하 | 날짜: 2026-12-01 | 기능: 학습된 탐지 산출물과 실제 정보계 기준일을 확인해 API 응답을 구성한다.
