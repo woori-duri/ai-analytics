@@ -1,4 +1,4 @@
-# 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 로컬 모델의 4비트 추론과 검증 손실을 기록하는 QLoRA 학습을 실행한다.
+# 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 검증 배치 메모리를 제한하며 Validation Loss를 기록하는 QLoRA 학습을 실행한다.
 """GPU가 있는 온프레미스 서버에서만 가져오는 학습 의존성."""
 
 from __future__ import annotations
@@ -101,7 +101,7 @@ def evaluate(model, tokenizer, rows: list[dict], torch, max_new_tokens: int, see
     return predictions, metrics
 
 
-# 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 원본 가중치를 동결하고 LoRA Adapter만 정해진 스텝 동안 학습한다.
+# 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 검증 배치를 1개로 제한하고 손실만 수집하며 LoRA Adapter를 학습한다.
 def train(model, tokenizer, train_rows: list[dict], validation_rows: list[dict],
           torch, output_dir: Path, settings: dict, smoke: bool) -> dict:
     from datasets import Dataset
@@ -126,6 +126,8 @@ def train(model, tokenizer, train_rows: list[dict], validation_rows: list[dict],
     args = SFTConfig(
         output_dir=str(output_dir / "trainer"),
         per_device_train_batch_size=settings["batch_size"],
+        per_device_eval_batch_size=1,
+        prediction_loss_only=True,
         gradient_accumulation_steps=settings["gradient_accumulation"],
         num_train_epochs=settings["epochs"], max_steps=1 if smoke else -1,
         learning_rate=settings["learning_rate"], max_length=settings["max_length"],
