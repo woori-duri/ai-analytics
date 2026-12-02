@@ -268,3 +268,6 @@ artifacts/*
 *.onnx
 *.pkl
 *.ckpt
+
+# Local LLM checkpoints and run outputs
+models/

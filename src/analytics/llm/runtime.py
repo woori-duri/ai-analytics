@@ -1,0 +1,180 @@
+# 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 로컬 모델의 4비트 추론과 QLoRA 학습을 자원 한도 안에서 실행한다.
+"""GPU가 있는 온프레미스 서버에서만 가져오는 학습 의존성."""
+
+from __future__ import annotations
+
+import csv
+import json
+from pathlib import Path
+import time
+
+from analytics.llm.dataset import prompt_text, sft_examples
+from analytics.llm.evaluation import score_predictions
+
+
+# 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 명시적 학습 GPU 허용 여부와 메모리 상한을 모델 로딩 전에 확인한다.
+def prepare_gpu(allow_training_gpu: bool, memory_fraction: float, cpu_threads: int):
+    if not 1 <= cpu_threads <= 2:
+        raise ValueError("CPU 스레드는 1~2개여야 합니다.")
+    if allow_training_gpu:
+        if not 0 < memory_fraction <= .7:
+            raise ValueError("GPU 메모리 상한은 0.7 이하입니다.")
+    elif memory_fraction != .14:
+        raise ValueError("학습 GPU 허용 옵션 없이는 memory fraction 0.14만 사용할 수 있습니다.")
+    import torch
+    import psutil
+    torch.set_num_threads(cpu_threads)
+    if not torch.cuda.is_available():
+        raise RuntimeError("CUDA GPU를 사용할 수 없습니다.")
+    free, total = torch.cuda.mem_get_info()
+    ram = psutil.virtual_memory()
+    if ram.available < 2 * 1024**3:
+        raise RuntimeError("시스템 RAM 여유가 2GiB 미만입니다.")
+    torch.cuda.set_per_process_memory_fraction(memory_fraction, 0)
+    return torch, {"gpu_free_bytes_before": free, "gpu_total_bytes": total,
+                   "ram_available_bytes_before": ram.available,
+                   "ram_total_bytes": ram.total,
+                   "memory_fraction": memory_fraction,
+                   "note": "PyTorch allocator 한도이며 CUDA 전체 사용량을 보장하지 않습니다."}
+
+
+# 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 기존 로컬 Qwen3 가중치를 재다운로드 없이 NF4로 로드한다.
+def load_model(model_path: str, torch):
+    from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+    path = Path(model_path).expanduser()
+    if not path.is_dir():
+        raise FileNotFoundError(f"모델 디렉터리가 없습니다: {path}")
+    dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+    tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True)
+    if tokenizer.pad_token is None:
+        tokenizer.pad_token = tokenizer.eos_token
+    quant = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
+                              bnb_4bit_use_double_quant=True,
+                              bnb_4bit_compute_dtype=dtype)
+    model = AutoModelForCausalLM.from_pretrained(
+        path, local_files_only=True, quantization_config=quant,
+        device_map={"": 0}, torch_dtype=dtype,
+    )
+    return model, tokenizer, dtype
+
+
+# 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 테스트 질문의 응답 시간과 GPU 피크를 기록하며 동일한 생성 설정으로 평가한다.
+def evaluate(model, tokenizer, rows: list[dict], torch, max_new_tokens: int, seed: int) -> tuple[list[dict], dict]:
+    from transformers import set_seed
+    import psutil
+    set_seed(seed)
+    model.eval()
+    process = psutil.Process()
+    ram_before = process.memory_info().rss
+    predictions = []
+    for row in rows:
+        prompt = prompt_text(tokenizer, row["question"])
+        inputs = tokenizer(prompt, return_tensors="pt", add_special_tokens=False).to("cuda:0")
+        torch.cuda.reset_peak_memory_stats()
+        torch.cuda.synchronize()
+        started = time.perf_counter()
+        with torch.inference_mode():
+            output = model.generate(**inputs, max_new_tokens=max_new_tokens,
+                                    do_sample=True, temperature=.7, top_p=.8,
+                                    top_k=20, pad_token_id=tokenizer.pad_token_id)
+        torch.cuda.synchronize()
+        elapsed = time.perf_counter() - started
+        generated = tokenizer.decode(output[0][inputs["input_ids"].shape[1]:],
+                                     skip_special_tokens=True).strip()
+        predictions.append({
+            "id": row["id"], "category": row["category"], "question": row["question"],
+            "expected": row["expected"], "output": generated,
+            "latency_seconds": elapsed,
+            "peak_allocated_vram_bytes": torch.cuda.max_memory_allocated(),
+            "peak_reserved_vram_bytes": torch.cuda.max_memory_reserved(),
+            "source": "LOCAL_MODEL_NO_DB",
+        })
+        del inputs, output
+    metrics = score_predictions(rows, predictions)
+    metrics["process_ram_bytes_before"] = ram_before
+    metrics["process_ram_bytes_after"] = process.memory_info().rss
+    metrics["system_ram_available_bytes_after"] = psutil.virtual_memory().available
+    return predictions, metrics
+
+
+# 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 원본 가중치를 동결하고 LoRA Adapter만 정해진 스텝 동안 학습한다.
+def train(model, tokenizer, train_rows: list[dict], validation_rows: list[dict],
+          torch, output_dir: Path, settings: dict, smoke: bool) -> dict:
+    from datasets import Dataset
+    from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
+    from trl import SFTConfig, SFTTrainer
+    import psutil
+    if output_dir.exists() and any(output_dir.iterdir()):
+        raise FileExistsError(f"기존 학습 결과를 덮어쓰지 않습니다: {output_dir}")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    train_data = Dataset.from_list(sft_examples(tokenizer, train_rows, settings["max_length"]))
+    valid_data = Dataset.from_list(sft_examples(tokenizer, validation_rows, settings["max_length"]))
+    model.config.use_cache = False
+    model = prepare_model_for_kbit_training(model)
+    lora = LoraConfig(r=settings["lora_rank"], lora_alpha=settings["lora_alpha"],
+                      lora_dropout=settings["lora_dropout"], target_modules="all-linear",
+                      bias="none", task_type="CAUSAL_LM")
+    model = get_peft_model(model, lora)
+    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    total = sum(p.numel() for p in model.parameters())
+    if not 0 < trainable < total:
+        raise RuntimeError("LoRA 학습 파라미터 구성이 올바르지 않습니다.")
+    args = SFTConfig(
+        output_dir=str(output_dir / "trainer"),
+        per_device_train_batch_size=settings["batch_size"],
+        gradient_accumulation_steps=settings["gradient_accumulation"],
+        num_train_epochs=settings["epochs"], max_steps=1 if smoke else -1,
+        learning_rate=settings["learning_rate"], max_length=settings["max_length"],
+        completion_only_loss=True, packing=False, gradient_checkpointing=True,
+        optim="paged_adamw_8bit", dataloader_num_workers=0,
+        bf16=torch.cuda.is_bf16_supported(), fp16=not torch.cuda.is_bf16_supported(),
+        seed=settings["seed"], data_seed=settings["seed"],
+        logging_strategy="steps", logging_steps=1, logging_first_step=True,
+        save_strategy="no", eval_strategy="no", report_to="none",
+    )
+    trainer = SFTTrainer(model=model, args=args, train_dataset=train_data,
+                         eval_dataset=valid_data, processing_class=tokenizer)
+    for index, sample in enumerate(trainer.train_dataset):
+        labels = trainer.data_collator([sample])["labels"][0]
+        if not (labels != -100).any().item():
+            raise ValueError(f"학습 예제 {index}의 정답 토큰이 모두 마스킹되었습니다.")
+    process = psutil.Process()
+    ram_before = process.memory_info().rss
+    torch.cuda.reset_peak_memory_stats()
+    started = time.perf_counter()
+    result = trainer.train()
+    torch.cuda.synchronize()
+    elapsed = time.perf_counter() - started
+    history = [entry for entry in trainer.state.log_history if "loss" in entry]
+    with (output_dir / "training_history.csv").open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=["step", "epoch", "loss", "learning_rate"])
+        writer.writeheader()
+        for entry in history:
+            writer.writerow({key: entry.get(key) for key in writer.fieldnames})
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    fig, ax = plt.subplots()
+    ax.plot([x.get("step") for x in history], [x["loss"] for x in history], marker="o")
+    ax.set(xlabel="optimizer step", ylabel="training loss")
+    fig.tight_layout()
+    fig.savefig(output_dir / "training_loss.png", dpi=150)
+    plt.close(fig)
+    model.save_pretrained(output_dir / "adapter")
+    (output_dir / "training_config.json").write_text(
+        json.dumps({**settings, "smoke": smoke, "trainable_parameters": trainable,
+                    "total_parameters": total, "trainable_ratio": trainable / total},
+                   ensure_ascii=False, indent=2), encoding="utf-8")
+    usage = {
+        "training_seconds": elapsed, "optimizer_steps": result.global_step,
+        "peak_allocated_vram_bytes": torch.cuda.max_memory_allocated(),
+        "peak_reserved_vram_bytes": torch.cuda.max_memory_reserved(),
+        "process_ram_bytes_before": ram_before,
+        "process_ram_bytes_after": process.memory_info().rss,
+        "system_ram_available_bytes_after": psutil.virtual_memory().available,
+        "trainable_parameters": trainable, "total_parameters": total,
+        "trainable_ratio": trainable / total,
+    }
+    (output_dir / "resource_usage.json").write_text(
+        json.dumps(usage, ensure_ascii=False, indent=2), encoding="utf-8")
+    return usage
