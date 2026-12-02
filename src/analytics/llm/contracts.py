@@ -1,4 +1,4 @@
-# 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 읽기 전용 분석 도구의 구조화 요청을 정규화하고 검증한다.
+# 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 실제 분석 API와 저장 산출물에 맞춘 읽기 전용 도구 요청을 검증한다.
 """기존 분석 API와 정보계 필드에 맞춘 PoC 도구 계약."""
 
 from __future__ import annotations
@@ -11,11 +11,18 @@ TOOLS = {
     "summary": "/api/v1/analytics/summary",
     "payments": "/api/v1/analytics/payments",
     "settlements": "/api/v1/analytics/settlements",
+    "deposits": "/api/v1/analytics/deposits",
     "payment_methods": "/api/v1/analytics/payment-methods",
     "industries": "/api/v1/analytics/industries",
     "platforms": "/api/v1/analytics/platforms",
     "merchants": "/api/v1/analytics/merchants",
     "forecast": "/api/v1/analytics/predictions",
+    "breakdown": "/api/v1/analytics/breakdown",
+    "anomalies": "/api/v1/analytics/anomalies",
+    "anomaly_detail": "/api/v1/analytics/anomalies/{anomaly_id}",
+    "merchant_clusters": "/api/v1/analytics/clusters/merchants",
+    "payment_clusters": "/api/v1/analytics/clusters/payments",
+    "public_fusion_report": None,
     "dynamic_statistics": None,
 }
 METRICS = {"gross_sales", "transaction_count", "average_payment_amount", "cancel_amount"}
@@ -36,7 +43,14 @@ SYSTEM_PROMPT = (
     "도구 호출은 JSON 객체 하나만 출력하세요. "
     "형식은 {\"intent\":\"tool_call\",\"tool\":허용된도구,\"arguments\":객체}입니다. "
     "허용된 도구: " + ", ".join(TOOLS) + ". "
-    "동적 통계는 계획만 만들고 실행하지 않습니다. "
+    "단순 기간 추이는 payments 또는 settlements, 단일 기본 분류는 해당 기본 통계 도구를 우선하세요. "
+    "breakdown은 1~2개 차원과 업종·플랫폼·입점사 필터만 실행 가능하며, "
+    "동적 통계와 공공 융합 리포트는 Mock 계획만 만듭니다. "
+    "기본 조회는 start_date,end_date 필수, 기간 단위는 DAY/WEEK/MONTH/QUARTER입니다. "
+    "예측은 start_date,end_date,metric,horizon_days 필수이며 7일 또는 30일, GROSS_SALES 또는 TRANSACTION_COUNT만 허용합니다. "
+    "동적 계획은 metrics(실제 지표명 목록),group_by(1~2개),filters,period(start_date,end_date),aggregation(SUM/COUNT/AVG/MIXED),comparison(null/PREVIOUS_PERIOD/WEEKDAY_VS_WEEKEND/PREVIOUS_PERIOD_OPPOSING)을 사용합니다. "
+    "금융 지표 코드는 gross_sales,transaction_count,average_payment_amount,cancel_amount입니다. "
+    "요일은 weekday(월=0, 일=6), 시간은 hour(0~23)입니다. "
     "정보가 부족하면 intent=clarify, 미지원이면 intent=unsupported, "
     "금융 설명이나 가상 결과 해석은 intent=explain과 answer를 사용하세요. "
     "실제 조회 결과가 없는 수치는 말하지 마세요."
@@ -48,7 +62,7 @@ class ContractError(ValueError):
 
 
 # 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: JSON 응답을 단일 객체로 읽고 허용된 의도와 필드만 남긴다.
-def parse_response(raw: str | dict) -> dict:
+def parse_response(raw: str | dict, *, legacy: bool = False) -> dict:
     if isinstance(raw, str):
         try:
             obj = json.loads(raw.strip())
@@ -63,7 +77,7 @@ def parse_response(raw: str | dict) -> dict:
         if set(obj) != {"intent", "tool", "arguments"}:
             raise ContractError("도구 호출 필드가 올바르지 않습니다.")
         return {"intent": intent, "tool": obj["tool"],
-                "arguments": validate_tool(obj["tool"], obj["arguments"])}
+                "arguments": validate_tool(obj["tool"], obj["arguments"], legacy=legacy)}
     if intent in {"clarify", "unsupported"}:
         allowed = {"intent", "message", "missing"}
         if set(obj) - allowed or (intent == "clarify" and not obj.get("missing")):
@@ -92,14 +106,28 @@ def check_dates(start: object, end: object) -> None:
 
 
 # 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 허용된 읽기 전용 도구의 인자와 분석 계획을 엄격하게 확인한다.
-def validate_tool(tool: object, args: object) -> dict:
+def validate_tool(tool: object, args: object, *, legacy: bool = False) -> dict:
     if type(tool) is not str or tool not in TOOLS or not isinstance(args, dict):
         raise ContractError("허용되지 않은 도구 또는 인자입니다.")
     args = dict(args)
+    if tool in {"merchant_clusters", "payment_clusters"}:
+        if args:
+            raise ContractError("군집 조회에는 인자가 없습니다.")
+        return args
+    if tool == "anomaly_detail":
+        if set(args) != {"anomaly_id"} or type(args["anomaly_id"]) is not str or not args["anomaly_id"].strip():
+            raise ContractError("탐지 ID가 필요합니다.")
+        return args
+    if tool == "public_fusion_report":
+        if set(args) != {"metric", "horizon_days"} or type(args["metric"]) is not str or args["metric"] not in {"GROSS_SALES", "TRANSACTION_COUNT"} or type(args["horizon_days"]) is not int or args["horizon_days"] not in {7, 30}:
+            raise ContractError("공공 융합 리포트 지표 또는 기간이 올바르지 않습니다.")
+        return args
     if tool == "forecast":
-        allowed = {"metric", "horizon_days", "industry", "platform_id"}
-        if set(args) - allowed or args.get("metric") not in {"GROSS_SALES", "TRANSACTION_COUNT"}:
+        allowed = {"start_date", "end_date", "metric", "horizon_days", "industry", "platform_id"}
+        if set(args) - allowed or type(args.get("metric")) is not str or args["metric"] not in {"GROSS_SALES", "TRANSACTION_COUNT"}:
             raise ContractError("예측 지표 또는 필드가 올바르지 않습니다.")
+        if not legacy or "start_date" in args or "end_date" in args:
+            check_dates(args.get("start_date"), args.get("end_date"))
         if type(args.get("horizon_days")) is not int or args["horizon_days"] not in (7, 30):
             raise ContractError("예측 기간은 7일 또는 30일입니다.")
         if args.get("industry") and args.get("platform_id"):
@@ -111,7 +139,7 @@ def validate_tool(tool: object, args: object) -> dict:
     if tool == "dynamic_statistics":
         if set(args) != {"metrics", "group_by", "filters", "period", "aggregation", "comparison"}:
             raise ContractError("동적 분석 계획 필드가 부족하거나 초과했습니다.")
-        metrics = [ALIASES.get(x, x) for x in args["metrics"]] if isinstance(args["metrics"], list) else []
+        metrics = [ALIASES.get(x, x) for x in args["metrics"]] if isinstance(args["metrics"], list) and all(type(x) is str for x in args["metrics"]) else []
         if not metrics or any(type(x) is not str for x in metrics) or len(set(metrics)) != len(metrics) or any(x not in METRICS for x in metrics):
             raise ContractError("지원하지 않는 분석 지표입니다.")
         group = args["group_by"]
@@ -146,6 +174,18 @@ def validate_tool(tool: object, args: object) -> dict:
             raise ContractError("지표와 집계 방식이 일치하지 않습니다.")
         args["metrics"] = metrics
         return args
+    if tool == "breakdown":
+        allowed = {"start_date", "end_date", "group_by", "platform_id", "merchant_id", "industry"}
+        if set(args) - allowed:
+            raise ContractError("교차 분석 인자가 올바르지 않습니다.")
+        check_dates(args.get("start_date"), args.get("end_date"))
+        group = args.get("group_by")
+        if not isinstance(group, list) or not 1 <= len(group) <= 2 or any(type(x) is not str for x in group) or len(set(group)) != len(group) or any(x not in DIMENSIONS for x in group):
+            raise ContractError("교차 분석 차원은 서로 다른 1~2개여야 합니다.")
+        for key in ("platform_id", "merchant_id", "industry"):
+            if key in args and (type(args[key]) is not str or not args[key].strip()):
+                raise ContractError("빈 필터 값은 허용되지 않습니다.")
+        return args
     common = {"start_date", "end_date", "platform_id"}
     allowed_by_tool = {
         "summary": common | {"merchant_id"},
@@ -155,6 +195,8 @@ def validate_tool(tool: object, args: object) -> dict:
         "industries": common | {"merchant_id", "industry"},
         "platforms": common | {"industry"},
         "merchants": common | {"industry"},
+        "deposits": common | {"pg_id"},
+        "anomalies": common | {"merchant_id", "industry"},
     }
     allowed = allowed_by_tool[tool]
     if set(args) - allowed:
@@ -167,7 +209,9 @@ def validate_tool(tool: object, args: object) -> dict:
         raise ContractError("이 도구는 group_by를 받지 않습니다.")
     if "recipient_type" in args and args["recipient_type"] not in {"PLATFORM", "MERCHANT"}:
         raise ContractError("정산 수령 구분이 올바르지 않습니다.")
-    for key in ("platform_id", "merchant_id", "industry"):
+    if tool == "anomalies" and "merchant_id" in args and "platform_id" not in args:
+        raise ContractError("입점사 이상징후 조회에는 플랫폼 코드가 필요합니다.")
+    for key in ("platform_id", "merchant_id", "industry", "pg_id"):
         if key in args and (type(args[key]) is not str or not args[key].strip()):
             raise ContractError("빈 필터 값은 허용되지 않습니다.")
     return args

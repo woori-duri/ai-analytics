@@ -1,4 +1,4 @@
-# 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 데이터 검증부터 GPU 평가·QLoRA 학습·비교 산출물까지 단계별 명령을 제공한다.
+# 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: v2 데이터 검증과 분리된 Validation·Test 평가 및 QLoRA 학습 명령을 제공한다.
 """python -m analytics.llm.cli 명령 진입점."""
 
 from __future__ import annotations
@@ -8,8 +8,8 @@ import hashlib
 import json
 from pathlib import Path
 
-from analytics.llm.contracts import SYSTEM_PROMPT, TOOLS, execute_mock
-from analytics.llm.dataset import load_splits
+from analytics.llm.contracts import execute_mock
+from analytics.llm.dataset import load_splits, token_lengths
 from analytics.llm.evaluation import compare_metrics
 
 
@@ -17,12 +17,14 @@ from analytics.llm.evaluation import compare_metrics
 def parser() -> argparse.ArgumentParser:
     command = argparse.ArgumentParser()
     sub = command.add_subparsers(dest="stage", required=True)
-    for name in ("validate-data", "mock", "baseline", "smoke-train", "train",
+    for name in ("validate-data", "check-tokens", "mock", "baseline", "smoke-train", "train",
                  "finetuned", "compare"):
         p = sub.add_parser(name)
         p.add_argument("--data-dir", default="data/llm")
         if name == "mock":
             p.add_argument("--request", required=True, help="JSON 응답 객체")
+        if name == "check-tokens":
+            p.add_argument("--model-path", required=True)
         if name in {"baseline", "smoke-train", "train", "finetuned", "compare"}:
             p.add_argument("--run-dir", required=True)
         if name in {"baseline", "smoke-train", "train", "finetuned"}:
@@ -33,6 +35,8 @@ def parser() -> argparse.ArgumentParser:
             p.add_argument("--seed", type=int, default=42)
         if name in {"baseline", "finetuned"}:
             p.add_argument("--max-new-tokens", type=int, default=256)
+            p.add_argument("--eval-split", choices=("validation", "test"), default="test")
+            p.add_argument("--deterministic", action="store_true")
         if name in {"smoke-train", "train"}:
             p.add_argument("--epochs", type=float, default=2)
             p.add_argument("--learning-rate", type=float, default=2e-4)
@@ -71,6 +75,11 @@ def main(argv: list[str] | None = None) -> None:
     if args.stage == "validate-data":
         print(json.dumps({key: len(value) for key, value in splits.items()}))
         return
+    if args.stage == "check-tokens":
+        from transformers import AutoTokenizer
+        tokenizer = AutoTokenizer.from_pretrained(Path(args.model_path).expanduser(), local_files_only=True)
+        print(json.dumps({part: token_lengths(tokenizer, items) for part, items in splits.items()}, ensure_ascii=False))
+        return
     from analytics.llm.runtime import evaluate, load_model, prepare_gpu, train
     torch, resources = prepare_gpu(args.allow_training_gpu, args.memory_fraction,
                                    args.cpu_threads)
@@ -95,31 +104,36 @@ def main(argv: list[str] | None = None) -> None:
         if not adapter.is_dir():
             raise FileNotFoundError(f"본학습 Adapter가 없습니다: {adapter}")
         model = PeftModel.from_pretrained(model, adapter, is_trainable=False)
-    predictions, metrics = evaluate(model, tokenizer, splits["test"], torch,
-                                    args.max_new_tokens, args.seed)
+    predictions, metrics = evaluate(model, tokenizer, splits[args.eval_split], torch,
+                                    args.max_new_tokens, args.seed, args.deterministic)
     metrics["model_path"] = str(Path(args.model_path).expanduser())
     metrics["adapter_path"] = str(run_dir / "train" / "adapter") if args.stage == "finetuned" else None
     metrics["seed"] = args.seed
     metrics["max_new_tokens"] = args.max_new_tokens
-    metrics["generation"] = {"do_sample": True, "temperature": .7, "top_p": .8, "top_k": 20}
+    metrics["generation"] = ({"do_sample": False} if args.deterministic else
+                             {"do_sample": True, "temperature": .7, "top_p": .8, "top_k": 20})
+    metrics["eval_split"] = args.eval_split
     metrics["test_sha256"] = hashlib.sha256(
-        json.dumps(splits["test"], ensure_ascii=False, sort_keys=True).encode("utf-8")
+        json.dumps(splits[args.eval_split], ensure_ascii=False, sort_keys=True).encode("utf-8")
     ).hexdigest()
     metrics["contract_sha256"] = hashlib.sha256(
-        json.dumps({"system_prompt": SYSTEM_PROMPT, "tools": TOOLS},
-                   ensure_ascii=False, sort_keys=True).encode("utf-8")
+        Path(__file__).with_name("contracts.py").read_bytes()
     ).hexdigest()
     metrics["resources_before"] = resources
     if args.stage == "finetuned":
         trained = json.loads((run_dir / "train" / "training_config.json").read_text(encoding="utf-8"))
+        usage = json.loads((run_dir / "train" / "resource_usage.json").read_text(encoding="utf-8"))
         metrics["trainable_parameters"] = trained["trainable_parameters"]
         metrics["total_parameters"] = trained["total_parameters"]
         metrics["trainable_ratio"] = trained["trainable_ratio"]
+        metrics["validation_loss_by_epoch"] = usage["epoch_losses"]
     else:
         metrics["trainable_parameters"] = 0
         metrics["total_parameters"] = sum(p.numel() for p in model.parameters())
         metrics["trainable_ratio"] = 0.0
-    save_evaluation(run_dir, args.stage, predictions, metrics)
+        metrics["validation_loss_by_epoch"] = None
+    prefix = args.stage if args.eval_split == "test" else f"{args.stage}_validation"
+    save_evaluation(run_dir, prefix, predictions, metrics)
     print(json.dumps({"output": str(run_dir), "stage": args.stage,
                       "latency_seconds": metrics["latency_seconds"]}, ensure_ascii=False))
 

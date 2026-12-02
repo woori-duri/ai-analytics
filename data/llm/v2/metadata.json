@@ -1,0 +1,63 @@
+{
+  "version": "2.0",
+  "seed": 42,
+  "total": 1200,
+  "splits": {
+    "train": 840,
+    "validation": 180,
+    "test": 180
+  },
+  "categories": {
+    "finance_business": [
+      84,
+      18,
+      18
+    ],
+    "basic_statistics": [
+      126,
+      27,
+      27
+    ],
+    "dynamic_statistics": [
+      210,
+      45,
+      45
+    ],
+    "forecast": [
+      70,
+      15,
+      15
+    ],
+    "public_fusion": [
+      56,
+      12,
+      12
+    ],
+    "anomaly": [
+      70,
+      15,
+      15
+    ],
+    "clustering": [
+      56,
+      12,
+      12
+    ],
+    "interpretation": [
+      84,
+      18,
+      18
+    ],
+    "unsupported_security_clarify": [
+      84,
+      18,
+      18
+    ]
+  },
+  "test_policy": "독립 시나리오 그룹; 최종 Test를 튜닝에 사용하지 않음",
+  "identifiers": "P101/M201/SYN ID와 음식 업종은 가상 입력이며 운영 코드 목록을 확정하지 않음",
+  "mock_only_tools": [
+    "dynamic_statistics",
+    "public_fusion_report"
+  ]
+}

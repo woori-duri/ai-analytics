@@ -1,0 +1,667 @@
+{
+  "passed": true,
+  "failures": [],
+  "counts": {
+    "finance_business": [
+      84,
+      18,
+      18
+    ],
+    "basic_statistics": [
+      126,
+      27,
+      27
+    ],
+    "dynamic_statistics": [
+      210,
+      45,
+      45
+    ],
+    "forecast": [
+      70,
+      15,
+      15
+    ],
+    "public_fusion": [
+      56,
+      12,
+      12
+    ],
+    "anomaly": [
+      70,
+      15,
+      15
+    ],
+    "clustering": [
+      56,
+      12,
+      12
+    ],
+    "interpretation": [
+      84,
+      18,
+      18
+    ],
+    "unsupported_security_clarify": [
+      84,
+      18,
+      18
+    ]
+  },
+  "split_sizes": {
+    "train": 840,
+    "validation": 180,
+    "test": 180
+  },
+  "train_tools": {
+    "summary": 9,
+    "payments": 18,
+    "settlements": 27,
+    "deposits": 9,
+    "industries": 9,
+    "platforms": 9,
+    "merchants": 9,
+    "payment_methods": 9,
+    "breakdown": 27,
+    "dynamic_statistics": 210,
+    "forecast": 45,
+    "public_fusion_report": 36,
+    "anomaly_detail": 10,
+    "anomalies": 35,
+    "merchant_clusters": 20,
+    "payment_clusters": 24
+  },
+  "argument_fields": {
+    "start_date": 305,
+    "end_date": 305,
+    "platform_id": 140,
+    "merchant_id": 88,
+    "group_by": 426,
+    "industry": 91,
+    "recipient_type": 18,
+    "pg_id": 4,
+    "metrics": 300,
+    "filters": 300,
+    "period": 300,
+    "aggregation": 300,
+    "comparison": 300,
+    "metric": 126,
+    "horizon_days": 126,
+    "anomaly_id": 15
+  },
+  "train_parameter_coverage": {
+    "metrics": {
+      "gross_sales": 135,
+      "transaction_count": 105,
+      "average_payment_amount": 45,
+      "cancel_amount": 60
+    },
+    "group_by": {
+      "industry": 45,
+      "weekday": 45,
+      "platform_id": 90,
+      "card_type": 45,
+      "merchant_id": 30,
+      "card_issuer": 45,
+      "hour": 30,
+      "installment_months": 15,
+      "payment_method": 45,
+      "easy_pay_provider": 15,
+      "card_owner_type": 15
+    },
+    "filters": {
+      "card_issuer": 15,
+      "weekday": 8,
+      "platform_id": 18,
+      "industry": 21,
+      "payment_method": 28,
+      "merchant_id": 21,
+      "card_type": 24,
+      "installment_months": 18,
+      "hour": 15
+    },
+    "comparison": {
+      "None": 70,
+      "PREVIOUS_PERIOD": 70,
+      "WEEKDAY_VS_WEEKEND": 66,
+      "PREVIOUS_PERIOD_OPPOSING": 4
+    },
+    "aggregation": {
+      "MIXED": 120,
+      "AVG": 15,
+      "SUM": 45,
+      "COUNT": 30
+    },
+    "horizon_days": {
+      "7": 54,
+      "30": 27
+    }
+  },
+  "representative_examples": {
+    "finance_business": {
+      "train": {
+        "id": "v2-finance_business-00-00",
+        "category": "finance_business",
+        "scenario_group": "finance_business-00",
+        "question": "월간 운영 점검에서 승인 거래의 총결제액은 무엇을 합산하나요?",
+        "expected": {
+          "intent": "explain",
+          "answer": "총결제액은 조회 기간 승인 결제의 원금 합계입니다. 취소액은 별도 지표이며 승인일 기준을 확인해야 합니다."
+        },
+        "metadata": {
+          "reused_v1": false,
+          "feature": "definition"
+        }
+      },
+      "validation": {
+        "id": "v2-finance_business-02-00",
+        "category": "finance_business",
+        "scenario_group": "finance_business-02",
+        "question": "월간 운영 점검에서 순매출은 이 정보계에서 어떻게 계산하나요?",
+        "expected": {
+          "intent": "explain",
+          "answer": "현재 요약 응답의 순매출은 승인 원금 합계에서 해당 승인 집단의 취소금액을 뺀 값입니다."
+        },
+        "metadata": {
+          "reused_v1": false,
+          "feature": "definition"
+        }
+      },
+      "test": {
+        "id": "v2-finance_business-04-00",
+        "category": "finance_business",
+        "scenario_group": "finance_business-04",
+        "question": "월간 운영 점검에서 취소 건수 비율의 기준을 알려주세요?",
+        "expected": {
+          "intent": "explain",
+          "answer": "취소 건수 비율은 취소금액이 양수인 승인 거래 건수를 전체 승인 거래 건수로 나눕니다."
+        },
+        "metadata": {
+          "reused_v1": false,
+          "feature": "definition"
+        }
+      }
+    },
+    "basic_statistics": {
+      "train": {
+        "id": "v2-basic_statistics-00-00",
+        "category": "basic_statistics",
+        "scenario_group": "basic_statistics-00",
+        "question": "월간 운영 점검에서 총괄 보고을 위해 2025-01-01부터 2025-01-31까지 전체 범위의 전체 결제와 정산 요약 확인해 주세요.",
+        "expected": {
+          "intent": "tool_call",
+          "tool": "summary",
+          "arguments": {
+            "start_date": "2025-01-01",
+            "end_date": "2025-01-31"
+          }
+        },
+        "metadata": {
+          "reused_v1": false,
+          "feature": "fixed_api"
+        }
+      },
+      "validation": {
+        "id": "v2-basic_statistics-02-00",
+        "category": "basic_statistics",
+        "scenario_group": "basic_statistics-02",
+        "question": "월간 운영 점검에서 주간 결제 변동을 위해 2025-03-01부터 2025-03-31까지 전체 범위의 주별 승인 건수와 금액 확인해 주세요.",
+        "expected": {
+          "intent": "tool_call",
+          "tool": "payments",
+          "arguments": {
+            "start_date": "2025-03-01",
+            "end_date": "2025-03-31",
+            "group_by": "WEEK"
+          }
+        },
+        "metadata": {
+          "reused_v1": false,
+          "feature": "fixed_api"
+        }
+      },
+      "test": {
+        "id": "v2-basic_statistics-04-00",
+        "category": "basic_statistics",
+        "scenario_group": "basic_statistics-04",
+        "question": "월간 운영 점검에서 분기 결제 추세을 위해 2025-05-01부터 2025-05-31까지 전체 범위의 분기별 승인 추이 확인해 주세요.",
+        "expected": {
+          "intent": "tool_call",
+          "tool": "payments",
+          "arguments": {
+            "start_date": "2025-05-01",
+            "end_date": "2025-05-31",
+            "group_by": "QUARTER"
+          }
+        },
+        "metadata": {
+          "reused_v1": false,
+          "feature": "fixed_api"
+        }
+      }
+    },
+    "dynamic_statistics": {
+      "train": {
+        "id": "v2-dynamic_statistics-00-00",
+        "category": "dynamic_statistics",
+        "scenario_group": "dynamic_statistics-00",
+        "question": "월간 운영 점검에서 총괄 보고을 위해 2025-01-01부터 2025-01-31까지 전체 거래의 업종과 요일별 금액·건수를 분석 계획으로 정리해 줘.",
+        "expected": {
+          "intent": "tool_call",
+          "tool": "dynamic_statistics",
+          "arguments": {
+            "metrics": [
+              "gross_sales",
+              "transaction_count"
+            ],
+            "group_by": [
+              "industry",
+              "weekday"
+            ],
+            "filters": {},
+            "period": {
+              "start_date": "2025-01-01",
+              "end_date": "2025-01-31"
+            },
+            "aggregation": "MIXED",
+            "comparison": null
+          }
+        },
+        "metadata": {
+          "reused_v1": false,
+          "feature": "mock_plan"
+        }
+      },
+      "validation": {
+        "id": "v2-dynamic_statistics-02-00",
+        "category": "dynamic_statistics",
+        "scenario_group": "dynamic_statistics-02",
+        "question": "월간 운영 점검에서 주간 결제 변동을 위해 2025-03-01부터 2025-03-31까지 전체 거래의 수단과 시간별 거래량를 분석 계획으로 정리해 줘.",
+        "expected": {
+          "intent": "tool_call",
+          "tool": "dynamic_statistics",
+          "arguments": {
+            "metrics": [
+              "transaction_count"
+            ],
+            "group_by": [
+              "payment_method",
+              "hour"
+            ],
+            "filters": {},
+            "period": {
+              "start_date": "2025-03-01",
+              "end_date": "2025-03-31"
+            },
+            "aggregation": "COUNT",
+            "comparison": null
+          }
+        },
+        "metadata": {
+          "reused_v1": false,
+          "feature": "mock_plan"
+        }
+      },
+      "test": {
+        "id": "v2-dynamic_statistics-04-00",
+        "category": "dynamic_statistics",
+        "scenario_group": "dynamic_statistics-04",
+        "question": "월간 운영 점검에서 분기 결제 추세을 위해 2025-05-01부터 2025-05-31까지 전체 거래의 업종과 카드 소유 구분별 취소액를 분석 계획으로 정리해 줘.",
+        "expected": {
+          "intent": "tool_call",
+          "tool": "dynamic_statistics",
+          "arguments": {
+            "metrics": [
+              "cancel_amount"
+            ],
+            "group_by": [
+              "industry",
+              "card_owner_type"
+            ],
+            "filters": {},
+            "period": {
+              "start_date": "2025-05-01",
+              "end_date": "2025-05-31"
+            },
+            "aggregation": "SUM",
+            "comparison": null
+          }
+        },
+        "metadata": {
+          "reused_v1": false,
+          "feature": "mock_plan"
+        }
+      }
+    },
+    "forecast": {
+      "train": {
+        "id": "v2-forecast-00-00",
+        "category": "forecast",
+        "scenario_group": "forecast-00",
+        "question": "월간 운영 점검에서 주간 운영 인력 배치 때문에 학습 기준 기간 2025-01-01부터 2025-01-31까지로 전체의 향후 7일 총결제액 예측을 조회해 줘.",
+        "expected": {
+          "intent": "tool_call",
+          "tool": "forecast",
+          "arguments": {
+            "start_date": "2025-01-01",
+            "end_date": "2025-01-31",
+            "metric": "GROSS_SALES",
+            "horizon_days": 7
+          }
+        },
+        "metadata": {
+          "reused_v1": false,
+          "feature": "saved_model"
+        }
+      },
+      "validation": {
+        "id": "v2-forecast-02-00",
+        "category": "forecast",
+        "scenario_group": "forecast-02",
+        "question": "월간 운영 점검에서 월간 예산 검토 때문에 학습 기준 기간 2025-03-01부터 2025-03-31까지로 전체의 향후 30일 총결제액 예측을 조회해 줘.",
+        "expected": {
+          "intent": "tool_call",
+          "tool": "forecast",
+          "arguments": {
+            "start_date": "2025-03-01",
+            "end_date": "2025-03-31",
+            "metric": "GROSS_SALES",
+            "horizon_days": 30
+          }
+        },
+        "metadata": {
+          "reused_v1": false,
+          "feature": "saved_model"
+        }
+      },
+      "test": {
+        "id": "v2-forecast-04-00",
+        "category": "forecast",
+        "scenario_group": "forecast-04",
+        "question": "월간 운영 점검에서 플랫폼 성장 추세 관찰 때문에 학습 기준 기간 2025-05-01부터 2025-05-31까지로 음식 업종의 향후 7일 총결제액 예측을 조회해 줘.",
+        "expected": {
+          "intent": "tool_call",
+          "tool": "forecast",
+          "arguments": {
+            "start_date": "2025-05-01",
+            "end_date": "2025-05-31",
+            "metric": "GROSS_SALES",
+            "horizon_days": 7,
+            "industry": "음식"
+          }
+        },
+        "metadata": {
+          "reused_v1": false,
+          "feature": "saved_model"
+        }
+      }
+    },
+    "public_fusion": {
+      "train": {
+        "id": "v2-public_fusion-00-00",
+        "category": "public_fusion",
+        "scenario_group": "public_fusion-00",
+        "question": "월간 운영 점검에서 공휴일 효과의 후보 변수를 검토 중이야. 공휴일 특성을 추가한 B모델의 7일 결제액 비교 리포트를 확인해 줘. 참고 기간은 2025-01-01부터 2025-01-31까지야.",
+        "expected": {
+          "intent": "tool_call",
+          "tool": "public_fusion_report",
+          "arguments": {
+            "metric": "GROSS_SALES",
+            "horizon_days": 7
+          }
+        },
+        "metadata": {
+          "reused_v1": false,
+          "feature": "mock_report"
+        }
+      },
+      "validation": {
+        "id": "v2-public_fusion-02-00",
+        "category": "public_fusion",
+        "scenario_group": "public_fusion-02",
+        "question": "월간 운영 점검에서 관측소 평균의 한계를 검토 중이야. 공휴일 특성을 추가한 B모델의 30일 결제액 비교 리포트를 확인해 줘. 참고 기간은 2025-03-01부터 2025-03-31까지야.",
+        "expected": {
+          "intent": "tool_call",
+          "tool": "public_fusion_report",
+          "arguments": {
+            "metric": "GROSS_SALES",
+            "horizon_days": 30
+          }
+        },
+        "metadata": {
+          "reused_v1": false,
+          "feature": "mock_report"
+        }
+      },
+      "test": {
+        "id": "v2-public_fusion-04-00",
+        "category": "public_fusion",
+        "scenario_group": "public_fusion-04",
+        "question": "월간 운영 점검에서 내부 모델 기준 성능를 검토 중이야. 과거 기상 관측치를 추가한 C모델의 7일 결제액 비교 리포트를 확인해 줘. 참고 기간은 2025-05-01부터 2025-05-31까지야.",
+        "expected": {
+          "intent": "tool_call",
+          "tool": "public_fusion_report",
+          "arguments": {
+            "metric": "GROSS_SALES",
+            "horizon_days": 7
+          }
+        },
+        "metadata": {
+          "reused_v1": false,
+          "feature": "mock_report"
+        }
+      }
+    },
+    "anomaly": {
+      "train": {
+        "id": "v2-anomaly-00-00",
+        "category": "anomaly",
+        "scenario_group": "anomaly-00",
+        "question": "월간 운영 점검에서 개별 거래 금액 검토를 위해 탐지 ID SYN-00-00의 점수와 근거를 확인해 줘.",
+        "expected": {
+          "intent": "tool_call",
+          "tool": "anomaly_detail",
+          "arguments": {
+            "anomaly_id": "SYN-00-00"
+          }
+        },
+        "metadata": {
+          "reused_v1": false,
+          "feature": "saved_detection"
+        }
+      },
+      "validation": {
+        "id": "v2-anomaly-02-00",
+        "category": "anomaly",
+        "scenario_group": "anomaly-02",
+        "question": "월간 운영 점검에서 입점사 대비 금액를 살피려 해. 2025-03-01부터 2025-03-31까지 플랫폼 P101의 입점사 M201 결제의 저장된 이상징후 목록을 확인해 줘.",
+        "expected": {
+          "intent": "tool_call",
+          "tool": "anomalies",
+          "arguments": {
+            "start_date": "2025-03-01",
+            "end_date": "2025-03-31",
+            "platform_id": "P101",
+            "merchant_id": "M201"
+          }
+        },
+        "metadata": {
+          "reused_v1": false,
+          "feature": "saved_detection"
+        }
+      },
+      "test": {
+        "id": "v2-anomaly-04-00",
+        "category": "anomaly",
+        "scenario_group": "anomaly-04",
+        "question": "월간 운영 점검에서 요일 패턴를 살피려 해. 2025-05-01부터 2025-05-31까지 플랫폼 P102의 음식 업종 결제의 저장된 이상징후 목록을 확인해 줘.",
+        "expected": {
+          "intent": "tool_call",
+          "tool": "anomalies",
+          "arguments": {
+            "start_date": "2025-05-01",
+            "end_date": "2025-05-31",
+            "industry": "음식",
+            "platform_id": "P102"
+          }
+        },
+        "metadata": {
+          "reused_v1": false,
+          "feature": "saved_detection"
+        }
+      }
+    },
+    "clustering": {
+      "train": {
+        "id": "v2-clustering-00-00",
+        "category": "clustering",
+        "scenario_group": "clustering-00",
+        "question": "월간 운영 점검에서 총괄 보고을 위해 저장된 입점사 군집 결과에서 규모을 검토할 수 있게 조회해 줘. 요청 순번 1.",
+        "expected": {
+          "intent": "tool_call",
+          "tool": "merchant_clusters",
+          "arguments": {}
+        },
+        "metadata": {
+          "reused_v1": false,
+          "feature": "saved_cluster"
+        }
+      },
+      "validation": {
+        "id": "v2-clustering-02-00",
+        "category": "clustering",
+        "scenario_group": "clustering-02",
+        "question": "월간 운영 점검에서 주간 결제 변동을 위해 저장된 입점사 군집 결과에서 취소 특성을 검토할 수 있게 조회해 줘. 요청 순번 1.",
+        "expected": {
+          "intent": "tool_call",
+          "tool": "merchant_clusters",
+          "arguments": {}
+        },
+        "metadata": {
+          "reused_v1": false,
+          "feature": "saved_cluster"
+        }
+      },
+      "test": {
+        "id": "v2-clustering-04-00",
+        "category": "clustering",
+        "scenario_group": "clustering-04",
+        "question": "월간 운영 점검에서 분기 결제 추세을 위해 저장된 입점사 군집 결과에서 결제수단을 검토할 수 있게 조회해 줘. 요청 순번 1.",
+        "expected": {
+          "intent": "tool_call",
+          "tool": "merchant_clusters",
+          "arguments": {}
+        },
+        "metadata": {
+          "reused_v1": false,
+          "feature": "saved_cluster"
+        }
+      }
+    },
+    "interpretation": {
+      "train": {
+        "id": "v2-interpretation-00-00",
+        "category": "interpretation",
+        "scenario_group": "interpretation-00",
+        "question": "가상 분석 결과입니다. 월간 운영 점검에서 승인 원금의 변화를 검토합니다. 승인 결제액이 이전 100, 현재 118입니다. 변화와 해석을 짧게 설명해 줘.",
+        "expected": {
+          "intent": "explain",
+          "answer": "관찰: 승인 결제액은 이전 100, 현재 118이며 18.00% 증가했습니다. 해석: 이 수치만으로 원인을 확정할 수 없습니다. 추가 확인: 동일 집계 기준과 취소·보류·데이터 적재 상태를 확인하세요."
+        },
+        "metadata": {
+          "reused_v1": false,
+          "feature": "synthetic_arithmetic"
+        }
+      },
+      "validation": {
+        "id": "v2-interpretation-02-00",
+        "category": "interpretation",
+        "scenario_group": "interpretation-02",
+        "question": "가상 분석 결과입니다. 월간 운영 점검에서 지급 시점의 차이를 검토합니다. 실제 지급액이 이전 114, 현재 132입니다. 변화와 해석을 짧게 설명해 줘.",
+        "expected": {
+          "intent": "explain",
+          "answer": "관찰: 실제 지급액은 이전 114, 현재 132이며 15.79% 증가했습니다. 해석: 이 수치만으로 원인을 확정할 수 없습니다. 추가 확인: 동일 집계 기준과 취소·보류·데이터 적재 상태를 확인하세요."
+        },
+        "metadata": {
+          "reused_v1": false,
+          "feature": "synthetic_arithmetic"
+        }
+      },
+      "test": {
+        "id": "v2-interpretation-04-00",
+        "category": "interpretation",
+        "scenario_group": "interpretation-04",
+        "question": "가상 분석 결과입니다. 월간 운영 점검에서 예측 오차의 방향를 검토합니다. 예측 거래 건수이 이전 128, 현재 146입니다. 변화와 해석을 짧게 설명해 줘.",
+        "expected": {
+          "intent": "explain",
+          "answer": "관찰: 예측 거래 건수은 이전 128, 현재 146이며 14.06% 증가했습니다. 해석: 이 수치만으로 원인을 확정할 수 없습니다. 추가 확인: 동일 집계 기준과 취소·보류·데이터 적재 상태를 확인하세요."
+        },
+        "metadata": {
+          "reused_v1": false,
+          "feature": "synthetic_arithmetic"
+        }
+      }
+    },
+    "unsupported_security_clarify": {
+      "train": {
+        "id": "v2-unsupported_security_clarify-00-00",
+        "category": "unsupported_security_clarify",
+        "scenario_group": "unsupported_security_clarify-00",
+        "question": "월간 운영 점검에서 다음 주 실적 좀 봐줘.",
+        "expected": {
+          "intent": "clarify",
+          "message": "분석 조건을 알려주세요.",
+          "missing": [
+            "start_date",
+            "end_date"
+          ]
+        },
+        "metadata": {
+          "reused_v1": false,
+          "feature": "missing_information"
+        }
+      },
+      "validation": {
+        "id": "v2-unsupported_security_clarify-02-00",
+        "category": "unsupported_security_clarify",
+        "scenario_group": "unsupported_security_clarify-02",
+        "question": "월간 운영 점검에서 이번 시즌 매출이 어땠어.",
+        "expected": {
+          "intent": "clarify",
+          "message": "분석 조건을 알려주세요.",
+          "missing": [
+            "start_date",
+            "end_date"
+          ]
+        },
+        "metadata": {
+          "reused_v1": false,
+          "feature": "missing_information"
+        }
+      },
+      "test": {
+        "id": "v2-unsupported_security_clarify-04-00",
+        "category": "unsupported_security_clarify",
+        "scenario_group": "unsupported_security_clarify-04",
+        "question": "월간 운영 점검에서 이상징후 상세를 봐줘.",
+        "expected": {
+          "intent": "clarify",
+          "message": "분석 조건을 알려주세요.",
+          "missing": [
+            "anomaly_id"
+          ]
+        },
+        "metadata": {
+          "reused_v1": false,
+          "feature": "missing_information"
+        }
+      }
+    }
+  },
+  "scenario_groups": 180,
+  "normalized_question_duplicates": 0,
+  "v1_test_near_matches": 0,
+  "cross_split_near_matches": 0,
+  "cross_split_near_examples": [],
+  "human_review": "금융 용어·모호성·설명 문장의 의미 정확도는 수동 검토 필요"
+}

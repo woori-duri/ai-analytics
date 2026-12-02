@@ -1,4 +1,4 @@
-# 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 로컬 모델의 4비트 추론과 QLoRA 학습을 자원 한도 안에서 실행한다.
+# 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 로컬 모델의 4비트 추론과 검증 손실을 기록하는 QLoRA 학습을 실행한다.
 """GPU가 있는 온프레미스 서버에서만 가져오는 학습 의존성."""
 
 from __future__ import annotations
@@ -59,7 +59,8 @@ def load_model(model_path: str, torch):
 
 
 # 담당자: 최윤하 | 날짜: 2026-12-02 | 기능: 테스트 질문의 응답 시간과 GPU 피크를 기록하며 동일한 생성 설정으로 평가한다.
-def evaluate(model, tokenizer, rows: list[dict], torch, max_new_tokens: int, seed: int) -> tuple[list[dict], dict]:
+def evaluate(model, tokenizer, rows: list[dict], torch, max_new_tokens: int, seed: int,
+             deterministic: bool = False) -> tuple[list[dict], dict]:
     from transformers import set_seed
     import psutil
     set_seed(seed)
@@ -74,9 +75,10 @@ def evaluate(model, tokenizer, rows: list[dict], torch, max_new_tokens: int, see
         torch.cuda.synchronize()
         started = time.perf_counter()
         with torch.inference_mode():
+            generation = ({"do_sample": False} if deterministic else
+                          {"do_sample": True, "temperature": .7, "top_p": .8, "top_k": 20})
             output = model.generate(**inputs, max_new_tokens=max_new_tokens,
-                                    do_sample=True, temperature=.7, top_p=.8,
-                                    top_k=20, pad_token_id=tokenizer.pad_token_id)
+                                    **generation, pad_token_id=tokenizer.pad_token_id)
         torch.cuda.synchronize()
         elapsed = time.perf_counter() - started
         generated = tokenizer.decode(output[0][inputs["input_ids"].shape[1]:],
@@ -84,6 +86,8 @@ def evaluate(model, tokenizer, rows: list[dict], torch, max_new_tokens: int, see
         predictions.append({
             "id": row["id"], "category": row["category"], "question": row["question"],
             "expected": row["expected"], "output": generated,
+            "generated_tokens": int(output.shape[1] - inputs["input_ids"].shape[1]),
+            "finish_reason": "eos" if output[0, -1].item() == tokenizer.eos_token_id else "length_or_other",
             "latency_seconds": elapsed,
             "peak_allocated_vram_bytes": torch.cuda.max_memory_allocated(),
             "peak_reserved_vram_bytes": torch.cuda.max_memory_reserved(),
@@ -130,7 +134,7 @@ def train(model, tokenizer, train_rows: list[dict], validation_rows: list[dict],
         bf16=torch.cuda.is_bf16_supported(), fp16=not torch.cuda.is_bf16_supported(),
         seed=settings["seed"], data_seed=settings["seed"],
         logging_strategy="steps", logging_steps=1, logging_first_step=True,
-        save_strategy="no", eval_strategy="no", report_to="none",
+        save_strategy="no", eval_strategy="epoch", report_to="none",
     )
     trainer = SFTTrainer(model=model, args=args, train_dataset=train_data,
                          eval_dataset=valid_data, processing_class=tokenizer)
@@ -145,9 +149,9 @@ def train(model, tokenizer, train_rows: list[dict], validation_rows: list[dict],
     result = trainer.train()
     torch.cuda.synchronize()
     elapsed = time.perf_counter() - started
-    history = [entry for entry in trainer.state.log_history if "loss" in entry]
+    history = [entry for entry in trainer.state.log_history if "loss" in entry or "eval_loss" in entry]
     with (output_dir / "training_history.csv").open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=["step", "epoch", "loss", "learning_rate"])
+        writer = csv.DictWriter(handle, fieldnames=["step", "epoch", "loss", "eval_loss", "learning_rate"])
         writer.writeheader()
         for entry in history:
             writer.writerow({key: entry.get(key) for key in writer.fieldnames})
@@ -155,7 +159,12 @@ def train(model, tokenizer, train_rows: list[dict], validation_rows: list[dict],
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     fig, ax = plt.subplots()
-    ax.plot([x.get("step") for x in history], [x["loss"] for x in history], marker="o")
+    training = [x for x in history if "loss" in x]
+    validation = [x for x in history if "eval_loss" in x]
+    ax.plot([x.get("step") for x in training], [x["loss"] for x in training], label="train")
+    if validation:
+        ax.plot([x.get("step") for x in validation], [x["eval_loss"] for x in validation], marker="o", label="validation")
+        ax.legend()
     ax.set(xlabel="optimizer step", ylabel="training loss")
     fig.tight_layout()
     fig.savefig(output_dir / "training_loss.png", dpi=150)
@@ -167,6 +176,7 @@ def train(model, tokenizer, train_rows: list[dict], validation_rows: list[dict],
                    ensure_ascii=False, indent=2), encoding="utf-8")
     usage = {
         "training_seconds": elapsed, "optimizer_steps": result.global_step,
+        "epoch_losses": [{"epoch": x.get("epoch"), "validation_loss": x["eval_loss"]} for x in validation],
         "peak_allocated_vram_bytes": torch.cuda.max_memory_allocated(),
         "peak_reserved_vram_bytes": torch.cuda.max_memory_reserved(),
         "process_ram_bytes_before": ram_before,
