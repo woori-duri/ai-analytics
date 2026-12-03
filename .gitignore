@@ -268,3 +268,10 @@ artifacts/*
 *.onnx
 *.pkl
 *.ckpt
+
+# Training datasets
+training-data/external/
+training-data/generated/
+
+# Jupyter Notebook
+.ipynb_checkpoints/
