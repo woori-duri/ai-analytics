@@ -1,0 +1,896 @@
+version: '1.0'
+project: 우리두리정산
+data_type: synthetic
+source_profiles:
+  incheon: incheon_profile.json
+  gyeongnam: gyeongnam_profile.json
+  jeju: jeju_profile.json
+  busan: busan_profile.json
+  seoul: seoul_profile.json
+  travel: travel_profile.json
+industry_names:
+  AIR: 항공
+  ACC: 숙박
+  PHM: 의약품
+  PRF: 문화·공연
+  TRV: 여행
+  DLV: 배달
+generation_config:
+  seed: 42
+  total_transactions: 50000
+  final_total_transactions: 300000
+  start_date: '2023-12-01'
+  end_date: '2026-11-30'
+  timezone: Asia/Seoul
+  platform_count: 18
+  merchant_count: 180
+  industry_count: 6
+  batch_size: 1000
+  total_days: 1096
+split_config:
+  train:
+    start_date: '2023-12-01'
+    end_date: '2025-11-30'
+  validation:
+    start_date: '2025-12-01'
+    end_date: '2026-05-31'
+  test:
+    start_date: '2026-06-01'
+    end_date: '2026-11-30'
+platform_counts:
+  AIR: 5
+  ACC: 2
+  PHM: 5
+  PRF: 2
+  TRV: 2
+  DLV: 2
+merchants_per_platform: 10
+industry_allocation: equal_transaction_count
+amount_rules:
+  AIR:
+    DOMESTIC:
+      distribution: truncated_lognormal
+      target_mean: 395077.2265122265
+      sigma: 0.8415725002824835
+      mean_source: 국민여행조사 전체 지출금액
+      sigma_source: 국민여행조사 로그 표준편차
+      evidence_type: survey_proxy
+      mu: 12.542145416161645
+      min_amount: 10000
+      max_amount: 4000000
+      original_mu: 12.532714398315319
+    OVERSEAS:
+      distribution: truncated_lognormal
+      target_mean: 736381.9818594104
+      sigma: 1.0664031320367524
+      mean_source: 국민여행조사 전체 지출금액
+      sigma_source: 국민여행조사 로그 표준편차
+      evidence_type: survey_proxy
+      mu: 12.957473421404396
+      min_amount: 20000
+      max_amount: 12000000
+      original_mu: 12.940896440161294
+  TRV:
+    DOMESTIC:
+      distribution: truncated_lognormal
+      target_mean: 483403.4141221374
+      sigma: 1.4042063380493535
+      mean_source: 국민여행조사 전체 지출금액
+      sigma_source: 국민여행조사 로그 표준편차
+      evidence_type: survey_proxy
+      mu: 12.144712733206802
+      min_amount: 10000
+      max_amount: 12000000
+      original_mu: 12.102709090044396
+    OVERSEAS:
+      distribution: truncated_lognormal
+      target_mean: 1793339.9944827587
+      sigma: 0.865899827513216
+      mean_source: 국민여행조사 전체 지출금액
+      sigma_source: 국민여행조사 로그 표준편차
+      evidence_type: survey_proxy
+      mu: 14.042262771807332
+      min_amount: 30000
+      max_amount: 16000000
+      original_mu: 14.024699102214841
+  ACC:
+    DEFAULT:
+      distribution: truncated_lognormal
+      target_mean: 80000
+      sigma: 1.3
+      mean_source: 경남·제주·서울 평균금액 참고
+      sigma_source: 인천 숙박 분포 참고 후 편차 완화
+      evidence_type: reference_based_assumption
+      mu: 10.402762014348705
+      min_amount: 5000
+      max_amount: 2000000
+      original_mu: 10.444781913656017
+  PHM:
+    DEFAULT:
+      distribution: truncated_lognormal
+      target_mean: 20000
+      sigma: 0.8
+      mean_source: 경남·서울 평균금액 참고
+      sigma_source: 자체 설계 가정
+      evidence_type: reference_based_assumption
+      mu: 9.584441187030594
+      min_amount: 1000
+      max_amount: 300000
+      original_mu: 9.583487552536127
+  PRF:
+    DEFAULT:
+      distribution: truncated_lognormal
+      target_mean: 30000
+      sigma: 0.8
+      mean_source: 경남·제주 평균금액 참고
+      sigma_source: 자체 설계 가정
+      evidence_type: reference_based_assumption
+      mu: 9.983588642774793
+      min_amount: 3000
+      max_amount: 500000
+      original_mu: 9.988952660644292
+  DLV:
+    DEFAULT:
+      distribution: truncated_lognormal
+      target_mean: 30000
+      sigma: 1.0
+      mean_source: 경남·제주·서울 평균금액 참고
+      sigma_source: 인천 음식점 분포 참고 후 편차 완화
+      evidence_type: reference_based_assumption
+      mu: 9.808952660644266
+      min_amount: 3000
+      max_amount: 300000
+      original_mu: 9.808952660644293
+calendar_rules:
+  ACC:
+    date_basis: payment_date
+    weekday_weights:
+      0: 0.6694848714776723
+      1: 0.6600937208388502
+      2: 0.7319089484429494
+      3: 0.8081105037155505
+      4: 0.9023016908448375
+      5: 1.541394238680592
+      6: 1.6867060259995483
+    monthly_weights:
+      1: 1.1674026293000261
+      2: 1.28688349778731
+      3: 1.299068683840885
+      4: 0.999380221730225
+      5: 0.8333144113788283
+      6: 0.8091968192178998
+      7: 0.7005888913820874
+      8: 0.7337521193160449
+      9: 0.6433947989881814
+      10: 0.923449236978686
+      11: 1.1470831933663361
+      12: 1.4564854967134908
+    observed_holiday_multiplier: 2.015379305056986
+    holiday_multiplier: 1.4196405548789406
+    residual_cv: 0.236167389643611
+    source: 경남 관광상권 비공휴일 거래량
+    holiday_adjustment: 관측 공휴일 배율의 제곱근 적용
+  PHM:
+    date_basis: payment_date
+    weekday_weights:
+      0: 1.468624123268868
+      1: 1.1720373831334803
+      2: 1.1062525809537465
+      3: 1.0944980128448012
+      4: 1.2351603063613237
+      5: 0.7773147641674294
+      6: 0.14611282927034985
+    monthly_weights:
+      1: 1.1347883982559996
+      2: 0.937715781767899
+      3: 0.9780053448971369
+      4: 0.9912453223875421
+      5: 0.9731245830883963
+      6: 0.9349655581780582
+      7: 0.9148152190313021
+      8: 0.963834515162856
+      9: 1.000615053470691
+      10: 1.0835976834344156
+      11: 1.070815940608419
+      12: 1.0164765997172835
+    observed_holiday_multiplier: 0.24488386742341858
+    holiday_multiplier: 0.49485742130781324
+    residual_cv: 0.09178288660580702
+    source: 경남 관광상권 비공휴일 거래량
+    holiday_adjustment: 관측 공휴일 배율의 제곱근 적용
+  PRF:
+    date_basis: payment_date
+    weekday_weights:
+      0: 0.5606148580504947
+      1: 0.5461120996222338
+      2: 0.6013309629467695
+      3: 0.5803610994719843
+      4: 0.7114317499143981
+      5: 1.6887116904900483
+      6: 2.311437539504071
+    monthly_weights:
+      1: 0.637033602078584
+      2: 0.8320632582461465
+      3: 1.464016131112146
+      4: 0.962614523267957
+      5: 1.016482253261569
+      6: 0.8286331934621542
+      7: 1.0191727563824406
+      8: 1.1583937424002548
+      9: 0.8917775215371738
+      10: 1.1133192148573043
+      11: 1.0001040725727273
+      12: 1.0763897308215404
+    observed_holiday_multiplier: 3.5625270209110043
+    holiday_multiplier: 1.887465766818303
+    residual_cv: 0.3666269535314721
+    source: 경남 관광상권 비공휴일 거래량
+    holiday_adjustment: 관측 공휴일 배율의 제곱근 적용
+  DLV:
+    date_basis: payment_date
+    weekday_weights:
+      0: 0.8520959343722936
+      1: 0.8894758435771318
+      2: 0.9274244219595782
+      3: 0.9379325811036577
+      4: 1.0355585040242676
+      5: 1.2270618005855578
+      6: 1.130450914377514
+    monthly_weights:
+      1: 0.8768998813817143
+      2: 0.8894072605582187
+      3: 0.9496086607997157
+      4: 1.0386012295205476
+      5: 1.025739103804297
+      6: 1.0200423113878736
+      7: 1.0749781172361461
+      8: 1.1166753894166255
+      9: 1.0214440818143804
+      10: 1.0396540209355583
+      11: 0.9962829949787486
+      12: 0.9506669481661746
+    observed_holiday_multiplier: 1.2313037394606043
+    holiday_multiplier: 1.109641266112884
+    residual_cv: 0.07682639323384126
+    source: 경남 관광상권 비공휴일 거래량
+    holiday_adjustment: 관측 공휴일 배율의 제곱근 적용
+seasonality_rules:
+  ACC:
+    DEFAULT:
+      date_basis: payment_date
+      monthly_weights:
+        1: 1.1674026293000261
+        2: 1.28688349778731
+        3: 1.299068683840885
+        4: 0.999380221730225
+        5: 0.8333144113788283
+        6: 0.8091968192178998
+        7: 0.7005888913820874
+        8: 0.7337521193160449
+        9: 0.6433947989881814
+        10: 0.923449236978686
+        11: 1.1470831933663361
+        12: 1.4564854967134908
+      source: 경남 비공휴일 거래량
+      weight_type: daily_multiplier
+    JEJU_TOURISM:
+      date_basis: payment_date
+      monthly_weights:
+        1: 0.9214814944109972
+        2: 0.8906934355219657
+        3: 0.8083683637234186
+        4: 0.9629307342097098
+        5: 1.045163377778418
+        6: 1.0695237071742083
+        7: 1.2064949192363144
+        8: 1.3835922312423743
+        9: 0.9860292345741228
+        10: 0.9713836815571182
+        11: 0.8931415376089421
+        12: 0.8485659720392142
+      source: 제주 내국인 관광객 2024~2025년
+      weight_type: monthly_target
+  PHM:
+    DEFAULT:
+      date_basis: payment_date
+      monthly_weights:
+        1: 1.1347883982559996
+        2: 0.937715781767899
+        3: 0.9780053448971369
+        4: 0.9912453223875421
+        5: 0.9731245830883963
+        6: 0.9349655581780582
+        7: 0.9148152190313021
+        8: 0.963834515162856
+        9: 1.000615053470691
+        10: 1.0835976834344156
+        11: 1.070815940608419
+        12: 1.0164765997172835
+      source: 경남 비공휴일 거래량
+      weight_type: daily_multiplier
+  PRF:
+    DEFAULT:
+      date_basis: payment_date
+      monthly_weights:
+        1: 0.637033602078584
+        2: 0.8320632582461465
+        3: 1.464016131112146
+        4: 0.962614523267957
+        5: 1.016482253261569
+        6: 0.8286331934621542
+        7: 1.0191727563824406
+        8: 1.1583937424002548
+        9: 0.8917775215371738
+        10: 1.1133192148573043
+        11: 1.0001040725727273
+        12: 1.0763897308215404
+      source: 경남 비공휴일 거래량
+      weight_type: daily_multiplier
+  DLV:
+    DEFAULT:
+      date_basis: payment_date
+      monthly_weights:
+        1: 0.8768998813817143
+        2: 0.8894072605582187
+        3: 0.9496086607997157
+        4: 1.0386012295205476
+        5: 1.025739103804297
+        6: 1.0200423113878736
+        7: 1.0749781172361461
+        8: 1.1166753894166255
+        9: 1.0214440818143804
+        10: 1.0396540209355583
+        11: 0.9962829949787486
+        12: 0.9506669481661746
+      source: 경남 비공휴일 거래량
+      weight_type: daily_multiplier
+  AIR:
+    DOMESTIC:
+      date_basis: service_start_date
+      monthly_weights:
+        1: 1.0869818088186798
+        2: 0.9811926100786205
+        3: 0.8986046049392197
+        4: 0.9626336180740325
+        5: 1.0717302627715464
+        6: 0.9724303318862904
+        7: 0.9616718088638531
+        8: 0.9938237167469994
+        9: 0.9481515193950427
+        10: 1.18137651273202
+        11: 0.9404845259767538
+        12: 0.9934115127997795
+      source: 국민여행조사 출발 수요
+      weight_type: monthly_target
+    OVERSEAS:
+      date_basis: service_start_date
+      monthly_weights:
+        1: 1.1498039755141343
+        2: 1.028403898872982
+        3: 0.9439438750945731
+        4: 0.8508884150675196
+        5: 1.0493844143338606
+        6: 0.9131485429992892
+        7: 0.9690487653896416
+        8: 1.0393424582158333
+        9: 0.9131485429992892
+        10: 1.1849508219272302
+        11: 0.9339019189765458
+        12: 1.014237567920765
+      source: 국민여행조사 출발 수요
+      weight_type: monthly_target
+  TRV:
+    DOMESTIC:
+      date_basis: service_start_date
+      monthly_weights:
+        1: 1.0869818088186798
+        2: 0.9811926100786205
+        3: 0.8986046049392197
+        4: 0.9626336180740325
+        5: 1.0717302627715464
+        6: 0.9724303318862904
+        7: 0.9616718088638531
+        8: 0.9938237167469994
+        9: 0.9481515193950427
+        10: 1.18137651273202
+        11: 0.9404845259767538
+        12: 0.9934115127997795
+      source: 국민여행조사 출발 수요
+      weight_type: monthly_target
+    OVERSEAS:
+      date_basis: service_start_date
+      monthly_weights:
+        1: 1.1498039755141343
+        2: 1.028403898872982
+        3: 0.9439438750945731
+        4: 0.8508884150675196
+        5: 1.0493844143338606
+        6: 0.9131485429992892
+        7: 0.9690487653896416
+        8: 1.0393424582158333
+        9: 0.9131485429992892
+        10: 1.1849508219272302
+        11: 0.9339019189765458
+        12: 1.014237567920765
+      source: 국민여행조사 출발 수요
+      weight_type: monthly_target
+calendar_config:
+  country: KR
+  observed_holidays: true
+  noise_seed: 44
+  default_residual_cv: 0.1
+  holiday_dates:
+  - '2023-12-25'
+  - '2024-01-01'
+  - '2024-02-09'
+  - '2024-02-10'
+  - '2024-02-11'
+  - '2024-02-12'
+  - '2024-03-01'
+  - '2024-04-10'
+  - '2024-05-05'
+  - '2024-05-06'
+  - '2024-05-15'
+  - '2024-06-06'
+  - '2024-08-15'
+  - '2024-09-16'
+  - '2024-09-17'
+  - '2024-09-18'
+  - '2024-10-01'
+  - '2024-10-03'
+  - '2024-10-09'
+  - '2024-12-25'
+  - '2025-01-01'
+  - '2025-01-27'
+  - '2025-01-28'
+  - '2025-01-29'
+  - '2025-01-30'
+  - '2025-03-01'
+  - '2025-03-03'
+  - '2025-05-05'
+  - '2025-05-06'
+  - '2025-06-03'
+  - '2025-06-06'
+  - '2025-08-15'
+  - '2025-10-03'
+  - '2025-10-05'
+  - '2025-10-06'
+  - '2025-10-07'
+  - '2025-10-08'
+  - '2025-10-09'
+  - '2025-12-25'
+  - '2026-01-01'
+  - '2026-02-16'
+  - '2026-02-17'
+  - '2026-02-18'
+  - '2026-03-01'
+  - '2026-03-02'
+  - '2026-05-05'
+  - '2026-05-24'
+  - '2026-05-25'
+  - '2026-06-03'
+  - '2026-06-06'
+  - '2026-08-15'
+  - '2026-08-17'
+  - '2026-09-24'
+  - '2026-09-25'
+  - '2026-09-26'
+  - '2026-10-03'
+  - '2026-10-05'
+  - '2026-10-09'
+time_bins:
+- label: 00~06
+  start_hour: 0
+  end_hour: 6
+  duration_hours: 6
+- label: 06~11
+  start_hour: 6
+  end_hour: 11
+  duration_hours: 5
+- label: 11~14
+  start_hour: 11
+  end_hour: 14
+  duration_hours: 3
+- label: 14~17
+  start_hour: 14
+  end_hour: 17
+  duration_hours: 3
+- label: 17~21
+  start_hour: 17
+  end_hour: 21
+  duration_hours: 4
+- label: 21~24
+  start_hour: 21
+  end_hour: 24
+  duration_hours: 3
+time_rules:
+  ACC:
+    probabilities:
+      00~06: 0.19683232232585848
+      06~11: 0.05360676596266292
+      11~14: 0.10850150916103492
+      14~17: 0.15787525143260614
+      17~21: 0.28128337263228176
+      21~24: 0.2019007784855559
+    source: 서울 상권분석서비스
+    source_industry: ACC_PROXY
+    evidence_type: observed_proxy
+    within_bin_distribution: uniform
+  PHM:
+    probabilities:
+      00~06: 0.0005600980693560998
+      06~11: 0.21085617315331984
+      11~14: 0.2771606516210528
+      14~17: 0.29125936964086807
+      17~21: 0.21088012038642706
+      21~24: 0.009283587128976135
+    source: 서울 상권분석서비스
+    source_industry: PHM_PROXY
+    evidence_type: observed_proxy
+    within_bin_distribution: uniform
+  DLV:
+    probabilities:
+      00~06: 0.02256948339692769
+      06~11: 0.0657300074304795
+      11~14: 0.3718759522818349
+      14~17: 0.14540645341173783
+      17~21: 0.31146136569790867
+      21~24: 0.08295673778111143
+    source: 서울 상권분석서비스
+    source_industry: DLV_PROXY
+    evidence_type: observed_proxy
+    within_bin_distribution: uniform
+  AIR:
+    probabilities:
+      00~06: 0.0818181818181818
+      06~11: 0.18181818181818182
+      11~14: 0.1636363636363636
+      14~17: 0.1636363636363636
+      17~21: 0.2727272727272727
+      21~24: 0.13636363636363635
+    source: 공통 온라인 결제 패턴 가정
+    evidence_type: assumption
+    within_bin_distribution: uniform
+  TRV:
+    probabilities:
+      00~06: 0.0818181818181818
+      06~11: 0.18181818181818182
+      11~14: 0.1636363636363636
+      14~17: 0.1636363636363636
+      17~21: 0.2727272727272727
+      21~24: 0.13636363636363635
+    source: 공통 온라인 결제 패턴 가정
+    evidence_type: assumption
+    within_bin_distribution: uniform
+  PRF:
+    probabilities:
+      00~06: 0.0818181818181818
+      06~11: 0.18181818181818182
+      11~14: 0.1636363636363636
+      14~17: 0.1636363636363636
+      17~21: 0.2727272727272727
+      21~24: 0.13636363636363635
+    source: 공통 온라인 결제 패턴 가정
+    evidence_type: assumption
+    within_bin_distribution: uniform
+merchant_generation_config:
+  size_sigma: 0.65
+  size_min: 0.35
+  size_max: 3.0
+  amount_max_deviation: 0.25
+  annual_growth_min: -0.1
+  annual_growth_max: 0.2
+merchant_profile_file: merchant_profiles.json
+lead_rules:
+  TRV:
+    DOMESTIC:
+      ranges:
+      - - 180
+        - 365
+      - - 120
+        - 179
+      - - 60
+        - 90
+      - - 28
+        - 31
+      - - 14
+        - 21
+      - - 4
+        - 7
+      - - 2
+        - 3
+      - - 1
+        - 1
+      - - 0
+        - 0
+      probabilities:
+      - 0.022968197879858657
+      - 0.05830388692579505
+      - 0.30565371024734983
+      - 0.4540636042402827
+      - 0.12190812720848059
+      - 0.030035335689045938
+      - 0.007067137809187279
+      - 0.0
+      - 0.0
+      source: 국민여행조사 패키지 구매 기간
+      evidence_type: survey_proxy
+    OVERSEAS:
+      ranges:
+      - - 180
+        - 365
+      - - 120
+        - 179
+      - - 60
+        - 90
+      - - 28
+        - 31
+      - - 14
+        - 21
+      - - 4
+        - 7
+      - - 2
+        - 3
+      - - 1
+        - 1
+      - - 0
+        - 0
+      probabilities:
+      - 0.06017925736235595
+      - 0.16901408450704225
+      - 0.5339308578745199
+      - 0.21062740076824585
+      - 0.023047375160051217
+      - 0.002560819462227913
+      - 0.0006402048655569782
+      - 0.0
+      - 0.0
+      source: 국민여행조사 패키지 구매 기간
+      evidence_type: survey_proxy
+  AIR:
+    DOMESTIC:
+      ranges:
+      - - 0
+        - 7
+      - - 8
+        - 30
+      - - 31
+        - 90
+      - - 91
+        - 180
+      probabilities:
+      - 0.25
+      - 0.5
+      - 0.2
+      - 0.05
+      source: 산업 특성 기반 자체 설계
+      evidence_type: assumption
+    OVERSEAS:
+      ranges:
+      - - 0
+        - 7
+      - - 8
+        - 30
+      - - 31
+        - 90
+      - - 91
+        - 180
+      probabilities:
+      - 0.1
+      - 0.35
+      - 0.4
+      - 0.15
+      source: 산업 특성 기반 자체 설계
+      evidence_type: assumption
+  ACC:
+    DEFAULT:
+      ranges:
+      - - 0
+        - 3
+      - - 4
+        - 14
+      - - 15
+        - 30
+      - - 31
+        - 90
+      probabilities:
+      - 0.3
+      - 0.4
+      - 0.25
+      - 0.05
+      source: 산업 특성 기반 자체 설계
+      evidence_type: assumption
+  PHM:
+    DEFAULT:
+      ranges:
+      - - 0
+        - 0
+      - - 1
+        - 1
+      - - 2
+        - 3
+      probabilities:
+      - 0.3
+      - 0.5
+      - 0.2
+      source: 산업 특성 기반 자체 설계
+      evidence_type: assumption
+  PRF:
+    DEFAULT:
+      ranges:
+      - - 0
+        - 7
+      - - 8
+        - 30
+      - - 31
+        - 60
+      - - 61
+        - 120
+      probabilities:
+      - 0.15
+      - 0.4
+      - 0.35
+      - 0.1
+      source: 산업 특성 기반 자체 설계
+      evidence_type: assumption
+  DLV:
+    DEFAULT:
+      ranges:
+      - - 0
+        - 0
+      probabilities:
+      - 1.0
+      source: 산업 특성 기반 자체 설계
+      evidence_type: assumption
+service_duration_rules:
+  AIR:
+    DOMESTIC:
+    - 0
+    - 0
+    OVERSEAS:
+    - 0
+    - 1
+  ACC:
+    DEFAULT:
+    - 1
+    - 3
+  PHM:
+    DEFAULT:
+    - 0
+    - 0
+  PRF:
+    DEFAULT:
+    - 0
+    - 0
+  TRV:
+    DOMESTIC:
+    - 1
+    - 3
+    OVERSEAS:
+    - 3
+    - 7
+  DLV:
+    DEFAULT:
+    - 0
+    - 0
+card_rules:
+  credit_amount_share_target: 0.7854685153323906
+  installment_amount_share_target: 0.18821696287382747
+  issuer_probabilities:
+    WOORI: 0.4354
+    KB: 0.0929
+    SHINHAN: 0.0914
+    SAMSUNG: 0.088
+    HYUNDAI: 0.0665
+    HANA: 0.059
+    NH: 0.0584
+    LOTTE: 0.056
+    BC: 0.0524
+  owner_probabilities:
+    PERSONAL: 0.87
+    CORPORATE: 0.13
+  installment_min_amount: 50000
+  installment_month_probabilities:
+    2: 0.3
+    3: 0.45
+    6: 0.2
+    12: 0.05
+  easy_pay_probability: 0.15
+  easy_pay_provider_probabilities:
+    TOSS_PAY: 0.3
+    KAKAO_PAY: 0.3
+    NAVER_PAY: 0.3
+    PAYCO: 0.1
+  interest_free_probability: 0.4
+  installment_target_basis: credit_card_amount
+  evidence:
+    credit_amount_share: 부산 카드 이용금액 비중 참고
+    installment_amount_share: 부산 EDA 참고 후 신용카드 금액 기준으로 재정의
+    issuer: 기존 프로젝트 Mock 데이터
+    owner: 기존 프로젝트 Mock 데이터 참고
+    other_attributes: 자체 설계 가정
+  installment_multiplier: 0.2419774438856723
+cancel_rules:
+  AIR: 0.05
+  ACC: 0.07
+  PHM: 0.02
+  PRF: 0.04
+  TRV: 0.06
+  DLV: 0.03
+cancel_config:
+  cancel_type: full_cancel
+  partial_cancel_enabled: false
+  cancel_before_service: true
+  evidence_type: simulation_assumption
+anomaly_rules:
+  high_amount:
+    level: transaction
+    probability: 0.005
+    quantile_range:
+    - 0.98
+    - 0.9998
+    reference: merchant_amount_distribution
+  unusual_payment_time:
+    level: transaction
+    probability: 0.005
+    reference: industry_hourly_intensity
+    selection: low_intensity_time_bin
+  volume_surge:
+    level: industry_daily
+    events_per_split: 1
+    duration_days:
+    - 7
+    - 14
+    multiplier_range:
+    - 1.5
+    - 2.5
+  volume_drop:
+    level: industry_daily
+    events_per_split: 1
+    duration_days:
+    - 7
+    - 14
+    multiplier_range:
+    - 0.3
+    - 0.6
+  cancel_surge:
+    level: industry_daily
+    events_per_split: 1
+    duration_days:
+    - 7
+    - 14
+    multiplier_range:
+    - 2.0
+    - 4.0
+anomaly_config:
+  injection_splits:
+  - validation
+  - test
+  clean_training_data: true
+  allow_overlapping_period_events: false
+  use_label_as_model_feature: false
+  evidence_type: synthetic_injection
+anomaly_event_file: anomaly_events.json
+generation_policy:
+  preserve_total_transaction_count: true
+  merchant_profile_is_fixed: true
+  generate_normal_dataset: true
+  generate_anomaly_dataset: true
+  separate_anomaly_labels: true
+  use_anomaly_labels_as_features: false
+  use_external_raw_data_as_training_data: false
+  prevent_future_information_leakage: true
+  weather_effect_applied: false
+  settlement_logic_included: false
+  accounting_logic_included: false
+limitations:
+- 외부 데이터는 합성 데이터 생성 규칙의 근거로 활용
+- 지역 및 관광상권 데이터는 전국 결제 데이터와 동일하지 않음
+- 국민여행조사 지출금액은 개별 카드 승인금액과 동일하지 않음
+- 일부 산업의 결제금액 분포 및 소비 패턴은 대리 지표 활용
+- 입점사별 거래 규모 및 성장률은 자체 설계 가정
+- 카드 속성과 취소 확률은 일부 자체 설계 가정 포함
+- 정확한 구매일이 없는 경우 사전 구매 기간 분포를 참고
+- 기상 효과는 아직 적용하지 않음
+- 합성 데이터 기반 모델 성능은 실제 금융 데이터 성능과 구분
+- 정산계 및 계정계 업무 로직은 생성 규칙에서 제외
