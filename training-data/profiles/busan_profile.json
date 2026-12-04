@@ -1,0 +1,125 @@
+{
+  "source": "부산광역시 1인 가구 카드 소비 합성 데이터",
+  "source_url": "https://www.data.go.kr/data/15164894/fileData.do",
+  "source_file": "busan_card.csv",
+  "data_type": "synthetic_card_usage_aggregation",
+  "reference_month": "2025-08",
+  "aggregation_period_months": 12,
+  "raw_row_count": 51820,
+  "raw_column_count": 10,
+  "original_currency_unit": "1000_KRW",
+  "converted_currency_unit": "KRW",
+  "card_type": {
+    "credit": {
+      "total_amount": 836524792000,
+      "amount_share": 0.7854685153323906,
+      "positive_usage_sample_count": 36429,
+      "positive_usage_sample_ratio": 0.7029911231184871
+    },
+    "debit": {
+      "total_amount": 228476256000,
+      "amount_share": 0.21453148466760946,
+      "positive_usage_sample_count": 39205,
+      "positive_usage_sample_ratio": 0.7565611732921652
+    }
+  },
+  "payment_type": {
+    "lump_sum": {
+      "total_amount": 805911106000,
+      "amount_share": 0.8117830371261725,
+      "positive_usage_sample_count": 47265,
+      "positive_usage_sample_ratio": 0.9120995754534929
+    },
+    "installment": {
+      "total_amount": 186855519000,
+      "amount_share": 0.18821696287382747,
+      "positive_usage_sample_count": 26816,
+      "positive_usage_sample_ratio": 0.5174835970667696
+    }
+  },
+  "consistency_validation": {
+    "less_than_credit": 13657,
+    "equal_to_credit": 3581,
+    "greater_than_credit": 34582,
+    "zero_credit_positive_usage": 11814,
+    "exact_match_ratio": 0.06910459282130452,
+    "joint_distribution_usable": false
+  },
+  "methodology": {
+    "card_type_amount_share": "신용 또는 체크카드 이용금액 / 신용·체크 이용금액 합계",
+    "payment_type_amount_share": "일시불 또는 할부 이용금액 / 일시불·할부 이용금액 합계",
+    "positive_usage_sample_ratio": "이용금액이 양수인 표본 수 / 전체 표본 수"
+  },
+  "limitations": [
+    "부산 지역 1인 가구 대상 합성 데이터",
+    "전국 금융 고객의 카드 이용 특성을 대표하지 않음",
+    "최근 12개월 개인별 집계 데이터",
+    "개별 결제금액 및 결제건수 데이터 없음",
+    "금액 비중을 결제 발생 확률로 직접 사용할 수 없음",
+    "이용금액 양수 표본 비율은 거래건수 비율이 아님",
+    "산업별 카드 이용 특성을 구분할 수 없음",
+    "할부 개월 수를 확인할 수 없음",
+    "카드사별 이용 비중을 확인할 수 없음",
+    "개인카드와 법인카드를 구분할 수 없음",
+    "신용카드 소비금액과 일시불·할부 합계의 정합성이 낮음",
+    "두 금액 비중의 분모가 서로 다름",
+    "개인 단위 결제 유형의 결합분포 생성에 사용하지 않음",
+    "최종 합성 데이터 생성 규칙은 별도 확정"
+  ],
+  "final_generation_rules": null,
+  "quality_summary": [
+    {
+      "card_type": "신용카드",
+      "전체행수": 51820,
+      "결측치": 0,
+      "음수값": 0,
+      "이용금액0원": 15391,
+      "양수이용금액": 36429,
+      "이용금액양수비율(%)": 70.2991123118
+    },
+    {
+      "card_type": "체크카드",
+      "전체행수": 51820,
+      "결측치": 0,
+      "음수값": 0,
+      "이용금액0원": 12615,
+      "양수이용금액": 39205,
+      "이용금액양수비율(%)": 75.6561173292
+    },
+    {
+      "card_type": "일시불",
+      "전체행수": 51820,
+      "결측치": 0,
+      "음수값": 0,
+      "이용금액0원": 4555,
+      "양수이용금액": 47265,
+      "이용금액양수비율(%)": 91.2099575453
+    },
+    {
+      "card_type": "할부",
+      "전체행수": 51820,
+      "결측치": 0,
+      "음수값": 0,
+      "이용금액0원": 25004,
+      "양수이용금액": 26816,
+      "이용금액양수비율(%)": 51.7483597067
+    }
+  ],
+  "consistency_summary": [
+    {
+      "comparison": "일시불·할부 합계가 신용카드 소비금액보다 작음",
+      "표본수": 13657,
+      "비율(%)": 26.3546893091
+    },
+    {
+      "comparison": "일시불·할부 합계와 신용카드 소비금액이 같음",
+      "표본수": 3581,
+      "비율(%)": 6.9104592821
+    },
+    {
+      "comparison": "일시불·할부 합계가 신용카드 소비금액보다 큼",
+      "표본수": 34582,
+      "비율(%)": 66.7348514087
+    }
+  ]
+}
