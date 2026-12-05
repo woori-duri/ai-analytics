@@ -1,4 +1,4 @@
-version: '1.0'
+version: '1.1'
 project: 우리두리정산
 data_type: synthetic
 source_profiles:
@@ -823,52 +823,84 @@ cancel_config:
   cancel_before_service: true
   evidence_type: simulation_assumption
 anomaly_rules:
-  high_amount:
-    level: transaction
-    probability: 0.005
-    quantile_range:
-    - 0.98
-    - 0.9998
-    reference: merchant_amount_distribution
-  unusual_payment_time:
-    level: transaction
-    probability: 0.005
-    reference: industry_hourly_intensity
-    selection: low_intensity_time_bin
   volume_surge:
-    level: industry_daily
-    events_per_split: 1
-    duration_days:
-    - 7
-    - 14
-    multiplier_range:
+    name: 거래량 급증
+    kind: single
+    volume:
     - 1.5
     - 2.5
+    amount: 1.0
+    cancel: 1.0
   volume_drop:
-    level: industry_daily
-    events_per_split: 1
-    duration_days:
-    - 7
-    - 14
-    multiplier_range:
+    name: 거래량 급감
+    kind: single
+    volume:
     - 0.3
     - 0.6
+    amount: 1.0
+    cancel: 1.0
+  amount_surge:
+    name: 평균금액 급증
+    kind: single
+    volume: 1.0
+    amount:
+    - 1.4
+    - 1.8
+    cancel: 1.0
+  amount_drop:
+    name: 평균금액 급감
+    kind: single
+    volume: 1.0
+    amount:
+    - 0.5
+    - 0.7
+    cancel: 1.0
   cancel_surge:
-    level: industry_daily
-    events_per_split: 1
-    duration_days:
-    - 7
-    - 14
-    multiplier_range:
+    name: 취소율 급증
+    kind: single
+    volume: 1.0
+    amount: 1.0
+    cancel:
     - 2.0
     - 4.0
+  business_slowdown:
+    name: 영업활동 위축
+    kind: compound
+    volume: 0.6
+    amount: 0.9
+    cancel: 1.0
+  service_issue:
+    name: 서비스 제공 문제
+    kind: compound
+    volume: 0.9
+    amount: 1.0
+    cancel: 3.0
+  transaction_shift:
+    name: 거래 구조 변화
+    kind: compound
+    volume: 1.2
+    amount: 0.8
+    cancel: 1.5
+  combined_risk:
+    name: 복합 위험 신호
+    kind: compound
+    volume: 0.8
+    amount: 0.85
+    cancel: 2.0
 anomaly_config:
+  seed: 50
   injection_splits:
   - validation
   - test
-  clean_training_data: true
-  allow_overlapping_period_events: false
-  use_label_as_model_feature: false
+  duration_days:
+  - 14
+  - 21
+  cancel_observation_days: 14
+  event_unit: platform
+  events_per_platform_per_split: 1
+  preserve_normal_transaction_count: true
+  preserve_anomaly_transaction_count: false
+  preserve_unaffected_rows: true
   evidence_type: synthetic_injection
 anomaly_event_file: anomaly_events.json
 generation_policy:
@@ -880,9 +912,13 @@ generation_policy:
   use_anomaly_labels_as_features: false
   use_external_raw_data_as_training_data: false
   prevent_future_information_leakage: true
-  weather_effect_applied: false
+  weather_effect_applied: true
   settlement_logic_included: false
   accounting_logic_included: false
+  preserve_anomaly_transaction_count: false
+  preserve_unaffected_rows: true
+  generate_weather_dataset: true
+  weather_effect_scope: weather_dataset_only
 limitations:
 - 외부 데이터는 합성 데이터 생성 규칙의 근거로 활용
 - 지역 및 관광상권 데이터는 전국 결제 데이터와 동일하지 않음
@@ -894,3 +930,42 @@ limitations:
 - 기상 효과는 아직 적용하지 않음
 - 합성 데이터 기반 모델 성능은 실제 금융 데이터 성능과 구분
 - 정산계 및 계정계 업무 로직은 생성 규칙에서 제외
+weather_effect_rules:
+  AIR:
+    rain: 0.0
+    hot: 0.0
+    cold: 0.0
+  ACC:
+    rain: 0.0
+    hot: 0.0
+    cold: 0.0
+  PHM:
+    rain: 0.0
+    hot: 0.0
+    cold: 0.0
+  PRF:
+    rain: -0.1
+    hot: -0.05
+    cold: -0.05
+  TRV:
+    rain: 0.0
+    hot: 0.0
+    cold: 0.0
+  DLV:
+    rain: 0.15
+    hot: 0.1
+    cold: 0.1
+weather_config:
+  source: KMA_ASOS_API
+  stations:
+    108: 서울
+    159: 부산
+    133: 대전
+    156: 광주
+    184: 제주
+  start_date: '2023-11-30'
+  end_date: '2026-11-30'
+  hot_threshold: 27
+  cold_threshold: 0
+  effect_is_simulated: true
+  separate_weather_dataset: true
