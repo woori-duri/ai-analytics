@@ -259,15 +259,14 @@ data/processed/
 *.dump
 
 # ML / AI model artifacts
-artifacts/*
-!artifacts/.gitkeep
+artifacts/**/checkpoints/
+artifacts/forecast/forecast_weather_cache/
 *.pt
 *.pth
 *.safetensors
-*.joblib
 *.onnx
 *.pkl
-*.ckpt
+*.ckptㄴ
 
 # Training datasets
 training-data/external/
