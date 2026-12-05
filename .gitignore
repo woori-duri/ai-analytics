@@ -274,3 +274,5 @@ training-data/generated/
 
 # Jupyter Notebook
 .ipynb_checkpoints/
+
+artifacts/forecast/forecast_weather_checkpoints/
