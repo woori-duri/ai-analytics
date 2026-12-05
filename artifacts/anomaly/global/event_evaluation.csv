@@ -1,0 +1,97 @@
+﻿industry,platform_id,event_id,anomaly_type,event_start,event_end,first_available_at,first_detected_at,family,algorithm,evaluable,detected,detection_delay_days,actionable_delay_days
+ACC,ACC-P01,BIZ-0034,service_issue,2026-10-26,2026-11-08,2026-10-27,,payment,Z-score,True,False,,
+ACC,ACC-P02,BIZ-0029,volume_drop,2026-06-29,2026-07-19,2026-06-30,2026-07-06,payment,Z-score,True,True,7.0,6.0
+AIR,AIR-P02,BIZ-0031,volume_surge,2026-06-08,2026-06-21,2026-06-09,2026-06-11,payment,Z-score,True,True,3.0,2.0
+AIR,AIR-P03,BIZ-0030,combined_risk,2026-07-20,2026-08-02,2026-07-21,,payment,Z-score,True,False,,
+AIR,AIR-P04,BIZ-0032,business_slowdown,2026-08-17,2026-08-30,2026-08-18,2026-08-23,payment,Z-score,True,True,6.0,5.0
+AIR,AIR-P05,BIZ-0022,volume_drop,2026-07-20,2026-08-02,2026-07-21,2026-07-22,payment,Z-score,True,True,2.0,1.0
+DLV,DLV-P01,BIZ-0019,service_issue,2026-06-08,2026-06-28,2026-06-09,2026-07-05,payment,Z-score,True,True,27.0,26.0
+DLV,DLV-P02,BIZ-0033,transaction_shift,2026-06-22,2026-07-12,2026-06-23,2026-06-25,payment,Z-score,True,True,3.0,2.0
+PHM,PHM-P01,BIZ-0027,business_slowdown,2026-08-31,2026-09-20,2026-09-01,,payment,Z-score,True,False,,
+PHM,PHM-P02,BIZ-0026,amount_surge,2026-08-31,2026-09-13,2026-09-01,2026-09-04,payment,Z-score,True,True,4.0,3.0
+PHM,PHM-P04,BIZ-0023,amount_surge,2026-06-08,2026-06-21,2026-06-09,,payment,Z-score,True,False,,
+PHM,PHM-P05,BIZ-0021,amount_drop,2026-06-15,2026-06-28,2026-06-16,2026-07-04,payment,Z-score,True,True,19.0,18.0
+PRF,PRF-P01,BIZ-0025,amount_drop,2026-06-08,2026-06-28,2026-06-09,,payment,Z-score,True,False,,
+PRF,PRF-P02,BIZ-0028,transaction_shift,2026-10-26,2026-11-08,2026-10-27,,payment,Z-score,True,False,,
+TRV,TRV-P01,BIZ-0024,volume_surge,2026-08-10,2026-08-30,2026-08-11,2026-08-12,payment,Z-score,True,True,2.0,1.0
+TRV,TRV-P02,BIZ-0035,combined_risk,2026-10-12,2026-11-01,2026-10-13,2026-10-18,payment,Z-score,True,True,6.0,5.0
+ACC,ACC-P01,BIZ-0034,service_issue,2026-10-26,2026-11-08,2026-10-27,,payment,Isolation Forest,True,False,,
+ACC,ACC-P02,BIZ-0029,volume_drop,2026-06-29,2026-07-19,2026-06-30,2026-07-03,payment,Isolation Forest,True,True,4.0,3.0
+AIR,AIR-P02,BIZ-0031,volume_surge,2026-06-08,2026-06-21,2026-06-09,2026-06-09,payment,Isolation Forest,True,True,1.0,0.0
+AIR,AIR-P03,BIZ-0030,combined_risk,2026-07-20,2026-08-02,2026-07-21,,payment,Isolation Forest,True,False,,
+AIR,AIR-P04,BIZ-0032,business_slowdown,2026-08-17,2026-08-30,2026-08-18,2026-08-23,payment,Isolation Forest,True,True,6.0,5.0
+AIR,AIR-P05,BIZ-0022,volume_drop,2026-07-20,2026-08-02,2026-07-21,2026-07-23,payment,Isolation Forest,True,True,3.0,2.0
+DLV,DLV-P01,BIZ-0019,service_issue,2026-06-08,2026-06-28,2026-06-09,,payment,Isolation Forest,True,False,,
+DLV,DLV-P02,BIZ-0033,transaction_shift,2026-06-22,2026-07-12,2026-06-23,,payment,Isolation Forest,True,False,,
+PHM,PHM-P01,BIZ-0027,business_slowdown,2026-08-31,2026-09-20,2026-09-01,2026-09-09,payment,Isolation Forest,True,True,9.0,8.0
+PHM,PHM-P02,BIZ-0026,amount_surge,2026-08-31,2026-09-13,2026-09-01,,payment,Isolation Forest,True,False,,
+PHM,PHM-P04,BIZ-0023,amount_surge,2026-06-08,2026-06-21,2026-06-09,,payment,Isolation Forest,True,False,,
+PHM,PHM-P05,BIZ-0021,amount_drop,2026-06-15,2026-06-28,2026-06-16,,payment,Isolation Forest,True,False,,
+PRF,PRF-P01,BIZ-0025,amount_drop,2026-06-08,2026-06-28,2026-06-09,2026-06-15,payment,Isolation Forest,True,True,7.0,6.0
+PRF,PRF-P02,BIZ-0028,transaction_shift,2026-10-26,2026-11-08,2026-10-27,,payment,Isolation Forest,True,False,,
+TRV,TRV-P01,BIZ-0024,volume_surge,2026-08-10,2026-08-30,2026-08-11,2026-08-15,payment,Isolation Forest,True,True,5.0,4.0
+TRV,TRV-P02,BIZ-0035,combined_risk,2026-10-12,2026-11-01,2026-10-13,2026-10-25,payment,Isolation Forest,True,True,13.0,12.0
+ACC,ACC-P01,BIZ-0034,service_issue,2026-10-26,2026-11-08,2026-10-27,,payment,LOF,True,False,,
+ACC,ACC-P02,BIZ-0029,volume_drop,2026-06-29,2026-07-19,2026-06-30,2026-07-05,payment,LOF,True,True,6.0,5.0
+AIR,AIR-P02,BIZ-0031,volume_surge,2026-06-08,2026-06-21,2026-06-09,2026-06-10,payment,LOF,True,True,2.0,1.0
+AIR,AIR-P03,BIZ-0030,combined_risk,2026-07-20,2026-08-02,2026-07-21,,payment,LOF,True,False,,
+AIR,AIR-P04,BIZ-0032,business_slowdown,2026-08-17,2026-08-30,2026-08-18,2026-08-23,payment,LOF,True,True,6.0,5.0
+AIR,AIR-P05,BIZ-0022,volume_drop,2026-07-20,2026-08-02,2026-07-21,2026-07-23,payment,LOF,True,True,3.0,2.0
+DLV,DLV-P01,BIZ-0019,service_issue,2026-06-08,2026-06-28,2026-06-09,,payment,LOF,True,False,,
+DLV,DLV-P02,BIZ-0033,transaction_shift,2026-06-22,2026-07-12,2026-06-23,,payment,LOF,True,False,,
+PHM,PHM-P01,BIZ-0027,business_slowdown,2026-08-31,2026-09-20,2026-09-01,2026-09-09,payment,LOF,True,True,9.0,8.0
+PHM,PHM-P02,BIZ-0026,amount_surge,2026-08-31,2026-09-13,2026-09-01,,payment,LOF,True,False,,
+PHM,PHM-P04,BIZ-0023,amount_surge,2026-06-08,2026-06-21,2026-06-09,,payment,LOF,True,False,,
+PHM,PHM-P05,BIZ-0021,amount_drop,2026-06-15,2026-06-28,2026-06-16,,payment,LOF,True,False,,
+PRF,PRF-P01,BIZ-0025,amount_drop,2026-06-08,2026-06-28,2026-06-09,2026-06-15,payment,LOF,True,True,7.0,6.0
+PRF,PRF-P02,BIZ-0028,transaction_shift,2026-10-26,2026-11-08,2026-10-27,,payment,LOF,True,False,,
+TRV,TRV-P01,BIZ-0024,volume_surge,2026-08-10,2026-08-30,2026-08-11,2026-08-12,payment,LOF,True,True,2.0,1.0
+TRV,TRV-P02,BIZ-0035,combined_risk,2026-10-12,2026-11-01,2026-10-13,2026-10-24,payment,LOF,True,True,12.0,11.0
+ACC,ACC-P01,BIZ-0034,service_issue,2026-10-26,2026-11-08,2026-10-27,,payment,One-Class SVM,True,False,,
+ACC,ACC-P02,BIZ-0029,volume_drop,2026-06-29,2026-07-19,2026-06-30,2026-07-03,payment,One-Class SVM,True,True,4.0,3.0
+AIR,AIR-P02,BIZ-0031,volume_surge,2026-06-08,2026-06-21,2026-06-09,2026-06-13,payment,One-Class SVM,True,True,5.0,4.0
+AIR,AIR-P03,BIZ-0030,combined_risk,2026-07-20,2026-08-02,2026-07-21,,payment,One-Class SVM,True,False,,
+AIR,AIR-P04,BIZ-0032,business_slowdown,2026-08-17,2026-08-30,2026-08-18,2026-08-24,payment,One-Class SVM,True,True,7.0,6.0
+AIR,AIR-P05,BIZ-0022,volume_drop,2026-07-20,2026-08-02,2026-07-21,2026-07-23,payment,One-Class SVM,True,True,3.0,2.0
+DLV,DLV-P01,BIZ-0019,service_issue,2026-06-08,2026-06-28,2026-06-09,,payment,One-Class SVM,True,False,,
+DLV,DLV-P02,BIZ-0033,transaction_shift,2026-06-22,2026-07-12,2026-06-23,,payment,One-Class SVM,True,False,,
+PHM,PHM-P01,BIZ-0027,business_slowdown,2026-08-31,2026-09-20,2026-09-01,2026-09-04,payment,One-Class SVM,True,True,4.0,3.0
+PHM,PHM-P02,BIZ-0026,amount_surge,2026-08-31,2026-09-13,2026-09-01,,payment,One-Class SVM,True,False,,
+PHM,PHM-P04,BIZ-0023,amount_surge,2026-06-08,2026-06-21,2026-06-09,,payment,One-Class SVM,True,False,,
+PHM,PHM-P05,BIZ-0021,amount_drop,2026-06-15,2026-06-28,2026-06-16,,payment,One-Class SVM,True,False,,
+PRF,PRF-P01,BIZ-0025,amount_drop,2026-06-08,2026-06-28,2026-06-09,2026-06-15,payment,One-Class SVM,True,True,7.0,6.0
+PRF,PRF-P02,BIZ-0028,transaction_shift,2026-10-26,2026-11-08,2026-10-27,,payment,One-Class SVM,True,False,,
+TRV,TRV-P01,BIZ-0024,volume_surge,2026-08-10,2026-08-30,2026-08-11,2026-08-12,payment,One-Class SVM,True,True,2.0,1.0
+TRV,TRV-P02,BIZ-0035,combined_risk,2026-10-12,2026-11-01,2026-10-13,2026-10-22,payment,One-Class SVM,True,True,10.0,9.0
+ACC,ACC-P01,BIZ-0034,service_issue,2026-10-26,2026-11-08,2026-11-10,2026-11-15,cancel,Z-score,True,True,20.0,5.0
+AIR,AIR-P01,BIZ-0036,cancel_surge,2026-07-20,2026-08-02,2026-08-04,2026-08-05,cancel,Z-score,True,True,16.0,1.0
+AIR,AIR-P03,BIZ-0030,combined_risk,2026-07-20,2026-08-02,2026-08-04,2026-08-18,cancel,Z-score,True,True,29.0,14.0
+DLV,DLV-P01,BIZ-0019,service_issue,2026-06-08,2026-06-28,2026-06-23,2026-07-11,cancel,Z-score,True,True,33.0,18.0
+DLV,DLV-P02,BIZ-0033,transaction_shift,2026-06-22,2026-07-12,2026-07-07,,cancel,Z-score,True,False,,
+PHM,PHM-P03,BIZ-0020,cancel_surge,2026-06-01,2026-06-14,2026-06-22,2026-06-27,cancel,Z-score,True,True,26.0,5.0
+PRF,PRF-P02,BIZ-0028,transaction_shift,2026-10-26,2026-11-08,2026-11-10,,cancel,Z-score,True,False,,
+TRV,TRV-P02,BIZ-0035,combined_risk,2026-10-12,2026-11-01,2026-10-27,,cancel,Z-score,True,False,,
+ACC,ACC-P01,BIZ-0034,service_issue,2026-10-26,2026-11-08,2026-11-10,2026-11-15,cancel,Isolation Forest,True,True,20.0,5.0
+AIR,AIR-P01,BIZ-0036,cancel_surge,2026-07-20,2026-08-02,2026-08-04,2026-08-08,cancel,Isolation Forest,True,True,19.0,4.0
+AIR,AIR-P03,BIZ-0030,combined_risk,2026-07-20,2026-08-02,2026-08-04,,cancel,Isolation Forest,True,False,,
+DLV,DLV-P01,BIZ-0019,service_issue,2026-06-08,2026-06-28,2026-06-23,2026-07-12,cancel,Isolation Forest,True,True,34.0,19.0
+DLV,DLV-P02,BIZ-0033,transaction_shift,2026-06-22,2026-07-12,2026-07-07,,cancel,Isolation Forest,True,False,,
+PHM,PHM-P03,BIZ-0020,cancel_surge,2026-06-01,2026-06-14,2026-06-22,2026-06-27,cancel,Isolation Forest,True,True,26.0,5.0
+PRF,PRF-P02,BIZ-0028,transaction_shift,2026-10-26,2026-11-08,2026-11-10,,cancel,Isolation Forest,True,False,,
+TRV,TRV-P02,BIZ-0035,combined_risk,2026-10-12,2026-11-01,2026-10-27,,cancel,Isolation Forest,True,False,,
+ACC,ACC-P01,BIZ-0034,service_issue,2026-10-26,2026-11-08,2026-11-10,2026-11-15,cancel,LOF,True,True,20.0,5.0
+AIR,AIR-P01,BIZ-0036,cancel_surge,2026-07-20,2026-08-02,2026-08-04,2026-08-08,cancel,LOF,True,True,19.0,4.0
+AIR,AIR-P03,BIZ-0030,combined_risk,2026-07-20,2026-08-02,2026-08-04,,cancel,LOF,True,False,,
+DLV,DLV-P01,BIZ-0019,service_issue,2026-06-08,2026-06-28,2026-06-23,2026-07-13,cancel,LOF,True,True,35.0,20.0
+DLV,DLV-P02,BIZ-0033,transaction_shift,2026-06-22,2026-07-12,2026-07-07,,cancel,LOF,True,False,,
+PHM,PHM-P03,BIZ-0020,cancel_surge,2026-06-01,2026-06-14,2026-06-22,,cancel,LOF,True,False,,
+PRF,PRF-P02,BIZ-0028,transaction_shift,2026-10-26,2026-11-08,2026-11-10,,cancel,LOF,True,False,,
+TRV,TRV-P02,BIZ-0035,combined_risk,2026-10-12,2026-11-01,2026-10-27,,cancel,LOF,True,False,,
+ACC,ACC-P01,BIZ-0034,service_issue,2026-10-26,2026-11-08,2026-11-10,2026-11-12,cancel,One-Class SVM,True,True,17.0,2.0
+AIR,AIR-P01,BIZ-0036,cancel_surge,2026-07-20,2026-08-02,2026-08-04,2026-08-08,cancel,One-Class SVM,True,True,19.0,4.0
+AIR,AIR-P03,BIZ-0030,combined_risk,2026-07-20,2026-08-02,2026-08-04,,cancel,One-Class SVM,True,False,,
+DLV,DLV-P01,BIZ-0019,service_issue,2026-06-08,2026-06-28,2026-06-23,2026-07-12,cancel,One-Class SVM,True,True,34.0,19.0
+DLV,DLV-P02,BIZ-0033,transaction_shift,2026-06-22,2026-07-12,2026-07-07,,cancel,One-Class SVM,True,False,,
+PHM,PHM-P03,BIZ-0020,cancel_surge,2026-06-01,2026-06-14,2026-06-22,2026-06-29,cancel,One-Class SVM,True,True,28.0,7.0
+PRF,PRF-P02,BIZ-0028,transaction_shift,2026-10-26,2026-11-08,2026-11-10,,cancel,One-Class SVM,True,False,,
+TRV,TRV-P02,BIZ-0035,combined_risk,2026-10-12,2026-11-01,2026-10-27,,cancel,One-Class SVM,True,False,,
