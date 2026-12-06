@@ -1,0 +1,72 @@
+{
+  "rule_features": [
+    "industry",
+    "time_band",
+    "day_group",
+    "method_group",
+    "card_type_group",
+    "card_owner_group",
+    "installment_group"
+  ],
+  "rule_targets": {
+    "target_easy_pay": {
+      "name": "간편결제 이용",
+      "exclude": [
+        "method_group"
+      ]
+    },
+    "target_corporate": {
+      "name": "법인카드 이용",
+      "exclude": [
+        "card_owner_group"
+      ]
+    },
+    "target_installment": {
+      "name": "할부 이용",
+      "exclude": [
+        "installment_group",
+        "card_type_group"
+      ]
+    },
+    "target_woori": {
+      "name": "우리카드 이용",
+      "exclude": []
+    },
+    "target_night": {
+      "name": "심야 결제",
+      "exclude": [
+        "time_band"
+      ]
+    },
+    "target_morning": {
+      "name": "오전 결제",
+      "exclude": [
+        "time_band"
+      ]
+    },
+    "target_afternoon": {
+      "name": "오후 결제",
+      "exclude": [
+        "time_band"
+      ]
+    },
+    "target_evening": {
+      "name": "저녁 결제",
+      "exclude": [
+        "time_band"
+      ]
+    }
+  },
+  "max_condition_size": 3,
+  "min_support": 0.005,
+  "min_condition_count": 100,
+  "min_joint_count": 50,
+  "min_positive_lift": 1.2,
+  "max_negative_lift": 0.8,
+  "min_valid_condition_count": 30,
+  "min_valid_joint_count": 10,
+  "min_valid_positive_lift": 1.1,
+  "max_valid_negative_lift": 0.9,
+  "amount_feature_used": false,
+  "training_data": "synthetic"
+}

@@ -1,0 +1,9 @@
+﻿family,algorithm,total_events,evaluable_events,detected_events,event_recall,median_delay_days,median_actionable_delay
+payment,Z-score,16,16,10,0.625,5.0,4.0
+payment,Isolation Forest,16,16,8,0.5,5.5,4.5
+payment,LOF,16,16,8,0.5,6.0,5.0
+payment,One-Class SVM,16,16,8,0.5,4.5,3.5
+cancel,Z-score,8,8,5,0.625,26.0,5.0
+cancel,Isolation Forest,8,8,4,0.5,23.0,5.0
+cancel,LOF,8,8,3,0.375,20.0,5.0
+cancel,One-Class SVM,8,8,4,0.5,23.5,5.5
