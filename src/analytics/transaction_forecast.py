@@ -71,27 +71,18 @@ WEATHER_FEATURE_COLUMNS = ([f"weather_last_{c}" for c in WEATHER_SOURCE_COLUMNS]
 BASE_FEATURES = HISTORY_FEATURE_COLUMNS + CALENDAR_FEATURE_COLUMNS + HOLIDAY_FEATURE_COLUMNS + WEATHER_FEATURE_COLUMNS + FUTURE_WEATHER_COLUMNS
 GLOBAL_FEATURES = BASE_FEATURES + ["history_bucket"] + [f"level_{v}" for v in LEVELS] + [f"industry_{v}" for v in INDUSTRIES] + ["industry_OTHER"]
 
-def build_daily_panel(frame, start_date, end_date):
-
+# 담당자: 최윤하 | 날짜: 2026-12-06 | 기능: 확인된 정보계 일별 집계와 기존 학습 거래 입력에서 예측 계열을 구성한다.
+def build_daily_panel(frame, start_date, end_date, *, observed_daily=None):
     from analytics import transaction_preprocessing as prep
-    calendar = pd.date_range(
-        start_date,
-        end_date,
-        freq="D"
-    )
 
-    # 플랫폼 단위 일별 거래 집계
-    platform_daily = prep.aggregate_transactions(
-        frame,
-        start_date=start_date,
-        end_date=end_date,
-        period="daily",
-        group_cols=["industry", "platform_id"]
-    )
-
-    platform_daily = platform_daily.rename(
-        columns={"period_date": "date"}
-    )
+    calendar = pd.date_range(start_date, end_date, freq="D")
+    if observed_daily is None:
+        platform_daily = prep.aggregate_transactions(
+            frame, start_date=start_date, end_date=end_date, period="daily",
+            group_cols=["industry", "platform_id"],
+        ).rename(columns={"period_date": "date"})
+    else:
+        platform_daily = observed_daily.loc[observed_daily["date"].between(calendar[0], calendar[-1])]
 
     platform_frames = []
 
@@ -101,10 +92,9 @@ def build_daily_panel(frame, start_date, end_date):
         )
     ):
 
-        daily = (
-            group.set_index("date")[TARGET_COLUMNS]
-            .reindex(calendar, fill_value=0)
-        )
+        daily = group.set_index("date")[TARGET_COLUMNS]
+        if observed_daily is None:
+            daily = daily.reindex(calendar, fill_value=0)
 
         daily.index.name = "date"
 
@@ -116,6 +106,9 @@ def build_daily_panel(frame, start_date, end_date):
         daily["platform_id"] = platform_id
 
         platform_frames.append(daily)
+
+    if not platform_frames and observed_daily is not None:
+        return pd.DataFrame(columns=["series_id", "level", "industry", "platform_id", "date", *TARGET_COLUMNS])
 
     platform_panel = pd.concat(
         platform_frames,
@@ -596,7 +589,8 @@ def forecast_payments(bundle, panel, observed_weather, future_weather, origin_da
 import requests
 LIVE_FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 GFS_SESSION = requests.Session()
-def get_gfs_future_forecast(origin_date=None):
+# 담당자: 최윤하 | 날짜: 2026-12-06 | 기능: 요청 환경에 맞는 타임아웃으로 지역별 GFS 예보를 조회한다.
+def get_gfs_future_forecast(origin_date=None, *, timeout=60):
     requested_at = pd.Timestamp.now(tz="Asia/Seoul").tz_localize(None)
     origin = requested_at.normalize() if origin_date is None else pd.Timestamp(origin_date).normalize()
     if origin not in [requested_at.normalize(), requested_at.normalize() + pd.Timedelta(days=1)]:
@@ -615,7 +609,7 @@ def get_gfs_future_forecast(origin_date=None):
                 "hourly": "temperature_2m,precipitation",
                 "forecast_days": 8,
             },
-            timeout=60,
+            timeout=timeout,
         )
         response.raise_for_status()
         data = response.json()
