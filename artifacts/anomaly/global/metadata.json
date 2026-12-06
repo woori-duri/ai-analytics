@@ -1,0 +1,64 @@
+{
+  "model_structure": "global",
+  "training_data": "synthetic",
+  "platform_id_independent": true,
+  "model_count": 2,
+  "models": {
+    "cancel": {
+      "algorithm": "Isolation Forest",
+      "threshold": 0.5506280212368706,
+      "feature_columns": [
+        "current_cancel_rate",
+        "reference_cancel_rate",
+        "cancel_rate_delta",
+        "cancel_rate_log_ratio",
+        "cancel_z",
+        "reference_cancel_rate_std",
+        "count_log_ratio",
+        "log_current_count",
+        "log_reference_daily_count",
+        "reference_days",
+        "holiday_share",
+        "holiday_share_delta"
+      ]
+    },
+    "payment": {
+      "algorithm": "One-Class SVM",
+      "threshold": -19.970227130693278,
+      "feature_columns": [
+        "count_log_ratio",
+        "sales_log_ratio",
+        "amount_log_ratio",
+        "count_z",
+        "sales_z",
+        "amount_z",
+        "zero_transactions",
+        "amount_available",
+        "log_reference_daily_count",
+        "reference_days",
+        "active_merchant_log_ratio",
+        "merchant_hhi_delta",
+        "merchant_data_coverage",
+        "merchant_hhi_available",
+        "active_merchants_available",
+        "easy_pay_share",
+        "easy_pay_share_delta",
+        "easy_pay_data_coverage",
+        "installment_share",
+        "installment_share_delta",
+        "installment_data_coverage",
+        "credit_card_share",
+        "credit_card_share_delta",
+        "credit_card_data_coverage",
+        "holiday_share",
+        "holiday_share_delta"
+      ]
+    }
+  },
+  "window_days": 7,
+  "reference_days": 28,
+  "min_reference_days": 7,
+  "cancel_observation_days": 14,
+  "validation_max_fpr": 0.05,
+  "sklearn_version": "1.6.1"
+}

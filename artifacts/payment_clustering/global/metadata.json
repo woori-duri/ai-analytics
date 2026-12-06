@@ -1,0 +1,88 @@
+{
+  "model_version": "B",
+  "algorithm": "K-Means",
+  "n_clusters": 5,
+  "feature_columns": [
+    "log_payment_amount",
+    "hour_sin",
+    "hour_cos",
+    "is_weekend",
+    "method_group",
+    "card_type_group",
+    "card_owner_group",
+    "installment_group",
+    "log_relative_amount"
+  ],
+  "encoded_features": [
+    "absolute_amount__log_payment_amount",
+    "relative_amount__log_relative_amount",
+    "time__hour_sin",
+    "time__hour_cos",
+    "time__is_weekend",
+    "method__method_group_CARD",
+    "method__method_group_EASY_PAY",
+    "method__method_group_UNKNOWN",
+    "card_type__card_type_group_CREDIT",
+    "card_type__card_type_group_DEBIT",
+    "card_type__card_type_group_UNKNOWN",
+    "card_owner__card_owner_group_PERSONAL",
+    "card_owner__card_owner_group_CORPORATE",
+    "card_owner__card_owner_group_UNKNOWN",
+    "installment__installment_group_ONE_TIME",
+    "installment__installment_group_SHORT",
+    "installment__installment_group_MEDIUM",
+    "installment__installment_group_LONG",
+    "installment__installment_group_UNKNOWN"
+  ],
+  "feature_weights": {
+    "absolute_amount": 0.25,
+    "relative_amount": 0.8,
+    "time": 0.8,
+    "method": 0.9,
+    "card_type": 0.45,
+    "card_owner": 0.8,
+    "installment": 0.8
+  },
+  "category_values": {
+    "method_group": [
+      "CARD",
+      "EASY_PAY",
+      "UNKNOWN"
+    ],
+    "card_type_group": [
+      "CREDIT",
+      "DEBIT",
+      "UNKNOWN"
+    ],
+    "card_owner_group": [
+      "PERSONAL",
+      "CORPORATE",
+      "UNKNOWN"
+    ],
+    "installment_group": [
+      "ONE_TIME",
+      "SHORT",
+      "MEDIUM",
+      "LONG",
+      "UNKNOWN"
+    ]
+  },
+  "industry_amount_medians": {
+    "ACC": 36918.0,
+    "AIR": 330884.5,
+    "DLV": 18887.5,
+    "PHM": 14432.5,
+    "PRF": 21714.0,
+    "TRV": 615949.0
+  },
+  "global_amount_median": 38881.0,
+  "cluster_names": {
+    "0": "저녁 일반카드 결제형",
+    "1": "상대적 고액·할부 이용형",
+    "2": "주간 일반카드 결제형",
+    "3": "산업 대비 소액 결제형",
+    "4": "간편결제형"
+  },
+  "sklearn_version": "1.6.1",
+  "training_data": "synthetic"
+}

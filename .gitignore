@@ -154,6 +154,7 @@ activemq-data/
 !.env.example
 !.env.*.example
 .venv
+/.venv312/
 env/
 venv/
 ENV/
@@ -259,12 +260,26 @@ data/processed/
 *.dump
 
 # ML / AI model artifacts
-artifacts/*
-!artifacts/.gitkeep
+artifacts/**/checkpoints/
+artifacts/forecast/forecast_weather_cache/
 *.pt
 *.pth
 *.safetensors
-*.joblib
 *.onnx
 *.pkl
 *.ckpt
+
+# Training datasets
+training-data/external/
+training-data/generated/
+
+# Jupyter Notebook
+.ipynb_checkpoints/
+
+artifacts/forecast/forecast_weather_checkpoints/
+# Local reference copy of the backend MySQL schema
+/data/sql/01_schema.sql
+
+# AI Analytics docs pending revision
+/DEVELOPMENT_PLAN.md
+/PROJECT_CONTEXT.md

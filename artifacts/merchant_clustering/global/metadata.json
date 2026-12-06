@@ -1,0 +1,30 @@
+{
+  "algorithm": "K-Means",
+  "n_clusters": 3,
+  "feature_columns": [
+    "log_daily_sales",
+    "log_daily_count",
+    "log_avg_payment_amount",
+    "sales_growth_log",
+    "count_growth_log",
+    "sales_cv",
+    "count_cv",
+    "active_day_ratio",
+    "cancel_rate_14d",
+    "easy_pay_share",
+    "credit_card_share",
+    "installment_share"
+  ],
+  "cluster_names": {
+    "0": "거래 활성형",
+    "1": "고액 결제형",
+    "2": "저활성·고변동형"
+  },
+  "window_days": 28,
+  "min_history_days": 14,
+  "min_reference_days": 14,
+  "min_transaction_count": 5,
+  "cancel_observation_days": 14,
+  "sklearn_version": "1.6.1",
+  "training_data": "synthetic"
+}
