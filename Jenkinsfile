@@ -1,18 +1,20 @@
 /**
  * 담당자: 김다윤
  * 날짜: 2026-12-07
- * 기능: Python 단위·로컬 MySQL 통합 테스트 후 선택 시 SSM으로 분석 EC2에 배포합니다.
+ * 기능: GitHub의 main 변경을 감지해 Python 단위·MySQL 통합 테스트 후 분석 EC2에 자동 배포합니다.
  */
 pipeline {
     agent any
+    // Job SCM의 Branch Specifier는 */main, GitHub Webhook은 /github-webhook/으로 설정합니다.
+    triggers { githubPush() }
     options {
         skipDefaultCheckout(true)
         disableConcurrentBuilds()
         timeout(time: 60, unit: 'MINUTES')
     }
     parameters {
-        booleanParam(name: 'DEPLOY_AI', defaultValue: false,
-            description: '검증 성공 후 Python EC2에 배포합니다. 컨테이너 교체 중 잠시 중단됩니다.')
+        booleanParam(name: 'DEPLOY_AI', defaultValue: true,
+            description: '기본값은 검증 성공 후 Python 자동 배포입니다. 수동 검증만 할 때 해제하세요. 컨테이너 교체 중 잠시 중단됩니다.')
     }
     environment {
         AWS_PROFILE = 'wooriduri'

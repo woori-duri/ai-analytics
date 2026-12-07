@@ -1,0 +1,88 @@
+{
+  "$defs": {
+    "AnalysisToolCall": {
+      "additionalProperties": false,
+      "properties": {
+        "tool_name": {
+          "enum": [
+            "get_statistics",
+            "compare_periods",
+            "get_transaction_trend",
+            "forecast_transactions",
+            "detect_anomalies",
+            "analyze_merchant_clusters",
+            "analyze_payment_clusters",
+            "find_association_rules",
+            "dynamic_analysis"
+          ],
+          "title": "Tool Name",
+          "type": "string"
+        },
+        "arguments": {
+          "additionalProperties": true,
+          "title": "Arguments",
+          "type": "object"
+        }
+      },
+      "required": [
+        "tool_name"
+      ],
+      "title": "AnalysisToolCall",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "action": {
+      "enum": [
+        "analyze",
+        "clarify",
+        "unsupported"
+      ],
+      "title": "Action",
+      "type": "string"
+    },
+    "tool_calls": {
+      "items": {
+        "$ref": "#/$defs/AnalysisToolCall"
+      },
+      "maxItems": 5,
+      "title": "Tool Calls",
+      "type": "array"
+    },
+    "visualizations": {
+      "items": {
+        "enum": [
+          "auto",
+          "kpi",
+          "line",
+          "bar",
+          "pie",
+          "scatter",
+          "table"
+        ],
+        "type": "string"
+      },
+      "maxItems": 5,
+      "title": "Visualizations",
+      "type": "array"
+    },
+    "message": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Message"
+    }
+  },
+  "required": [
+    "action"
+  ],
+  "title": "AnalysisPlan",
+  "type": "object"
+}

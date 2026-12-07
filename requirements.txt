@@ -11,3 +11,5 @@ joblib==1.5.3
 threadpoolctl
 requests
 holidays==0.83
+langchain-core==1.9.1
+langgraph==1.2.25
