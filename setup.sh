@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 담당자: 최윤하 | 날짜: 2026-12-06 | 기능: Python 3.12 환경과 로컬 분석 서버의 접속 설정을 준비한다.
+# 담당자: 최윤하 | 날짜: 2026-12-07 | 기능: 기존 Python 3.12 환경에서 정보계와 금융 AI 분석 서버를 시작할 설정 및 패키지를 확인한다.
 
 # 담당자: 최윤하 | 날짜: 2026-12-06 | 기능: Git Bash와 macOS에서 기존 Python 3.12 가상환경 실행 파일을 찾는다.
 find_analytics_python() {
@@ -46,7 +46,7 @@ PY
 }
 
 
-# 담당자: 최윤하 | 날짜: 2026-12-06 | 기능: 비밀값을 출력하지 않고 환경 파일을 준비하거나 검증한 뒤 분석 서버를 실행한다.
+# 담당자: 최윤하 | 날짜: 2026-12-07 | 기능: 설정의 비밀값을 보존하고 금융 AI와 분석 서비스 실행에 필요한 패키지를 확인한다.
 analytics_environment() {
     "$analytics_python" - "$1" <<'PY'
 from importlib.util import find_spec
@@ -234,7 +234,7 @@ def environment():
     # dotenv의 변수 치환으로 실제 비밀번호가 바뀌지 않도록 인증 설정을 먼저 전달한다.
     os.environ.update({name: value for name, value in config.items() if value is not None})
     os.environ["DB_PORT"] = port
-    if any(find_spec(name) is None for name in ("fastapi", "uvicorn", "pymysql", "pandas", "sklearn", "holidays", "cryptography")):
+    if any(find_spec(name) is None for name in ("fastapi", "uvicorn", "pymysql", "pandas", "sklearn", "holidays", "cryptography", "langchain_core", "langgraph")):
         sys.exit("필수 패키지가 없습니다. bash setup.sh를 실행하세요.")
     import uvicorn
 

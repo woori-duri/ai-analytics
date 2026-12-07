@@ -1,4 +1,4 @@
-# 담당자: 최윤하 | 날짜: 2026-12-06 | 기능: 관측이 확인된 정보계 데이터로 기존 모델을 실행하고 리포트 결과를 구성한다.
+# 담당자: 최윤하 | 날짜: 2026-12-07 | 기능: 관측이 확인된 정보계 데이터로 기존 모델을 실행하고 리포트 결과를 구성한다.
 """Information-system adapters for saved report models."""
 
 from dataclasses import dataclass
@@ -142,8 +142,8 @@ def alert_contributors(frame, alert):
     ]
 
 
-# 담당자: 최윤하 | 날짜: 2026-12-06 | 기능: 실제 수집 단절을 넘지 않고 모든 연속 구간의 결제 패턴과 취소율을 평가한다.
-def anomaly_rows(frame, observed, start, end, cutoff):
+# 담당자: 최윤하 | 날짜: 2026-12-07 | 기능: 연속 관측 구간에서 요청된 결제 패턴 또는 취소율 경보 결과를 집계한다.
+def anomaly_rows(frame, observed, start, end, cutoff, family="both"):
     intervals = coverage(observed, PLATFORM_KEYS)
     if intervals.empty:
         return None
@@ -153,7 +153,7 @@ def anomaly_rows(frame, observed, start, end, cutoff):
     # 기존 패널은 호출 한 번에 플랫폼당 구간 한 개를 받는다.
     for _, batch in intervals.groupby(intervals.groupby(PLATFORM_KEYS).cumcount()):
         result = anomalies.detect_platform_anomalies(frame, batch, holidays, cutoff, bundle)
-        windows.extend(rows for rows in result.values() if not rows.empty)
+        windows.extend(rows for key, rows in result.items() if not rows.empty and family in ("both", key))
     if not windows:
         return None
     scored = pd.concat(windows, ignore_index=True)
@@ -252,16 +252,18 @@ def payment_rows(frame):
     ]
 
 
-# 담당자: 최윤하 | 날짜: 2026-12-06 | 기능: 선택 기간의 결제에서 기존 분석 로직으로 연관규칙을 계산한다.
-def association_rows(frame):
+# 담당자: 최윤하 | 날짜: 2026-12-07 | 기능: 결제 표본에서 연관규칙을 계산하고 필요한 경우 규칙이 없는 표본을 구분한다.
+def association_rows(frame, include_empty=False):
     eligible = frame.loc[frame["payment_amount"].gt(0) & frame["payment_at"].notna()]
     rules = payments.discover_payment_rules(eligible)
+    if rules.empty and (eligible.empty or not include_empty):
+        return None
     columns = ["antecedent", "consequent", "support", "confidence", "lift", "comparison_scope"]
     return {
         "sample_count": min(len(eligible), 50_000),
         "rule_count": len(rules),
-        "rules": rules.loc[:, columns].head(30).to_dict("records"),
-    } if not rules.empty else None
+        "rules": rules.loc[:, columns].head(30).to_dict("records") if not rules.empty else [],
+    }
 
 
 # The request carries filters only. Scope is supplied independently by the authenticated caller.
@@ -487,7 +489,8 @@ def observed_forecast(prepared, horizon):
     return run_model(forecast_rows, daily, prepared.complete, end, horizon)
 
 
-def observed_anomalies(prepared, start):
+# 담당자: 최윤하 | 날짜: 2026-12-07 | 기능: 지정된 이상징후 유형을 관측 구간에서 평가한다.
+def observed_anomalies(prepared, start, family="both"):
     if prepared.failure:
         return unavailable(prepared.failure)
     if prepared.daily is None:
@@ -495,7 +498,7 @@ def observed_anomalies(prepared, start):
     end = prepared.anomaly_through
     cutoff = pd.Timestamp(end + timedelta(days=1))
     historical = prepared.frame.loc[prepared.frame["payment_date"].lt(cutoff)]
-    return run_model(anomaly_rows, historical, prepared.complete["platform"], start, end, cutoff)
+    return run_model(anomaly_rows, historical, prepared.complete["platform"], start, end, cutoff, family)
 
 
 def observed_merchants(prepared):
@@ -533,10 +536,10 @@ def get_forecast_report(period: ForecastPeriod, scope: Scope) -> AnalysisResult[
     return AnalysisResult[list[ForecastPoint]](**result, metadata=metadata)
 
 
-# 담당자: 최윤하 | 날짜: 2026-12-06 | 기능: 인가된 관측 구간에서 이상탐지만 독립 실행한다.
-def get_anomaly_report(period: Period, scope: Scope) -> AnalysisResult[AnomalyData]:
+# 담당자: 최윤하 | 날짜: 2026-12-07 | 기능: 인가된 관측 구간에서 선택된 이상징후 유형을 독립 실행한다.
+def get_anomaly_report(period: Period, scope: Scope, *, family="both") -> AnalysisResult[AnomalyData]:
     prepared = prepare_observed(period, scope)
-    result = observed_anomalies(prepared, period.start_date)
+    result = observed_anomalies(prepared, period.start_date, family)
     metadata = prepared.metadata.model_copy(update={"through": prepared.anomaly_through})
     return AnalysisResult[AnomalyData](**result, metadata=metadata)
 
@@ -554,10 +557,10 @@ def get_payment_report(period: Period, scope: Scope) -> AnalysisResult[list[Paym
     return AnalysisResult[list[PaymentCluster]](**result, metadata=metadata)
 
 
-# 담당자: 최윤하 | 날짜: 2026-12-06 | 기능: 인가된 선택 기간의 결제에서 저장 모델 없이 연관규칙만 계산한다.
-def get_association_report(period: Period, scope: Scope) -> AnalysisResult[AssociationData]:
+# 담당자: 최윤하 | 날짜: 2026-12-07 | 기능: 인가된 결제 표본의 연관규칙 결과와 표본 상태를 반환한다.
+def get_association_report(period: Period, scope: Scope, *, include_empty=False) -> AnalysisResult[AssociationData]:
     metadata, frame, failure = prepare_selected(period, scope)
-    result = unavailable(failure) if failure else run_model(association_rows, frame) if frame is not None else {"status": "NO_DATA"}
+    result = unavailable(failure) if failure else run_model(association_rows, frame, include_empty) if frame is not None else {"status": "NO_DATA"}
     return AnalysisResult[AssociationData](**result, metadata=metadata)
 
 
