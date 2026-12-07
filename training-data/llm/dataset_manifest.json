@@ -1,0 +1,43 @@
+{
+  "dataset_version": "financial-sft-v1",
+  "prompt_version": "financial-planner-v1",
+  "base_model": "Qwen/Qwen3-1.7B",
+  "random_state": 42,
+  "training_method": "QLoRA",
+  "quantization": "NF4",
+  "thinking_mode": false,
+  "task": "financial_analysis_plan_generation",
+  "scenario_count": 18,
+  "tool_count": 9,
+  "tools": [
+    "get_statistics",
+    "compare_periods",
+    "get_transaction_trend",
+    "forecast_transactions",
+    "detect_anomalies",
+    "analyze_merchant_clusters",
+    "analyze_payment_clusters",
+    "find_association_rules",
+    "dynamic_analysis"
+  ],
+  "source": "synthetic_instruction_templates",
+  "contains_real_transaction_values": false,
+  "split_strategy": "disjoint_date_and_template_patterns",
+  "splits": {
+    "train": {
+      "file": "train.jsonl",
+      "records": 432,
+      "sha256": "9036ade067422eb9933a9725314b1d4f2872d4957c5865ccf5745d7eff1e0204"
+    },
+    "validation": {
+      "file": "validation.jsonl",
+      "records": 90,
+      "sha256": "4bc73aa0189471c74146ae9d8232bb7b6d74b676c5a9d56e10ea096d88b45c0c"
+    },
+    "test": {
+      "file": "test.jsonl",
+      "records": 108,
+      "sha256": "e255a12155864d9141c1759a3e6058e6400703c3478154bc806b84071ec00c35"
+    }
+  }
+}

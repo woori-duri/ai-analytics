@@ -20,6 +20,8 @@ dependencies = [
   "threadpoolctl",
   "requests",
   "holidays==0.83",
+  "langchain-core==1.9.1",
+  "langgraph==1.2.25",
 ]
 
 [tool.setuptools.packages.find]
