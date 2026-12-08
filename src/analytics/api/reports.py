@@ -1,4 +1,4 @@
-# 담당자: 최윤하 | 날짜: 2026-12-06 | 기능: 내부 호출의 조회 범위를 검증하고 정보계 결제와 지급을 리포트 API로 제공한다.
+# 담당자: 최윤하 | 날짜: 2026-12-07 | 기능: 인가 범위의 결제·지급 리포트와 금융 분석 기본 기간을 제공한다.
 """Read-only reporting routes for the Spring Boot gateway."""
 
 from contextlib import closing, contextmanager
@@ -67,6 +67,7 @@ class FilterOptions(BaseModel):
     industries: list[str]
     platforms: list[str]
     merchants: list[Scope]
+    default_start_date: date | None = None
     default_end_date: date | None = None
     latest_observed_date: date | None = None
     latest_observation_loaded_at: datetime | None = None
@@ -249,7 +250,42 @@ def latest_report_day(cursor, where, end_date):
     return max(dates, default=None)
 
 
-# 담당자: 최윤하 | 날짜: 2026-12-06 | 기능: 요청자의 범위 안에서 정보계에 존재하는 리포트 필터 목록을 반환한다.
+# 담당자: 최윤하 | 날짜: 2026-12-07 | 기능: 시연 기간의 연속 결제·지급과 기존 30일보다 넓은 일별 결제 분포를 실제 적재본에서 확인한다.
+def demo_period(cursor, where, observed_day):
+    candidate = Period(start_date=date(2026, 10, 5), end_date=date(2026, 11, 29))
+    if where or observed_day is None or observed_day < candidate.end_date:
+        return None
+    sales = select(
+        cursor, "analytics_payment", "payment_date AS day, SUM(payment_amount) AS amount",
+        where, "payment_date BETWEEN %s AND %s", (candidate.start_date, candidate.end_date),
+        "GROUP BY payment_date",
+    )
+    recent_start = candidate.end_date - timedelta(days=29)
+    if (len(sales) != 56
+            or max(row["amount"] for row in sales) <= max(row["amount"] for row in sales if row["day"] >= recent_start)):
+        return None
+    payouts = completed_payouts(
+        cursor, where, candidate, "DATE(completed_at + INTERVAL 9 HOUR) AS day",
+        "GROUP BY day HAVING SUM(paid_amount) > 0",
+    )
+    return candidate if len(payouts) == 56 else None
+
+
+# 담당자: 최윤하 | 날짜: 2026-12-07 | 기능: 리포트와 금융 AI의 기본 기간을 동일한 정보계 조회 결과로 결정한다.
+def default_report_period(cursor, where, observed_day):
+    demo = demo_period(cursor, where, observed_day)
+    if demo is not None:
+        return demo
+    report_day = latest_report_day(cursor, where, observed_day) if observed_day else None
+    if report_day and (observed_day - report_day).days < 30:
+        end = observed_day
+    else:
+        yesterday = (datetime.now(UTC) + SEOUL_OFFSET).date() - timedelta(days=1)
+        end = latest_report_day(cursor, where, yesterday) or observed_day
+    return Period(start_date=end - timedelta(days=29), end_date=end) if end else None
+
+
+# 담당자: 최윤하 | 날짜: 2026-12-07 | 기능: 인가 범위의 필터 목록과 기본 조회 시작일 및 종료일을 반환한다.
 @router.get("/filters", response_model=Response[FilterOptions])
 def get_filters(scope: Access):
     where = filters(scope)
@@ -261,15 +297,10 @@ def get_filters(scope: Access):
             cursor, "analytics_settlement", "DISTINCT industry, platform_id, merchant_id", where
         )
         observation = latest_observation(cursor, where)
-        observed_day = observation["latest_observed_date"]
-        report_day = latest_report_day(cursor, where, observed_day) if observed_day else None
-        if report_day and (observed_day - report_day).days < 30:
-            default_end_date = observed_day
-        else:
-            today = (datetime.now(UTC) + SEOUL_OFFSET).date()
-            default_end_date = latest_report_day(cursor, where, today) or observed_day
+        period = default_report_period(cursor, where, observation["latest_observed_date"])
     data = FilterOptions(
-        default_end_date=default_end_date,
+        default_start_date=period.start_date if period else None,
+        default_end_date=period.end_date if period else None,
         **observation,
         industries=sorted({row["industry"] for row in rows if row["industry"]}),
         platforms=sorted({row["platform_id"] for row in rows if row["platform_id"]}),

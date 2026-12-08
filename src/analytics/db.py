@@ -1,7 +1,12 @@
-# 담당자: 최윤하 | 날짜: 2026-11-30 | 기능: 환경변수로 은행 내부 MySQL 서버 연결을 생성한다.
+# 담당자: 최윤하 | 날짜: 2026-12-08 | 기능: 은행 내부 MySQL 연결을 생성하고 분석 요청의 남은 시간에 맞춰 입출력을 제한한다.
 """은행 내부 스키마를 사용하는 MySQL 연결 설정."""
 
 import os
+from contextvars import ContextVar
+from time import perf_counter
+
+
+analysis_deadline: ContextVar[float | None] = ContextVar("analysis_deadline", default=None)
 
 
 # 담당자: 최윤하 | 날짜: 2026-11-30 | 기능: 로컬 설정 파일과 환경변수에서 MySQL 접속값을 읽는다.
@@ -23,10 +28,15 @@ def connection_settings():
     }
 
 
-# 담당자: 최윤하 | 날짜: 2026-11-30 | 기능: 사전 검증된 환경변수로 사전 형태 결과를 반환하는 MySQL 연결을 연다.
+# 담당자: 최윤하 | 날짜: 2026-12-08 | 기능: 요청 제한 시간이 지정됐으면 연결·읽기·쓰기 제한에 적용한다.
 def connect():
     import pymysql
 
-    return pymysql.connect(
-        **connection_settings(), cursorclass=pymysql.cursors.DictCursor
-    )
+    options = connection_settings()
+    deadline = analysis_deadline.get()
+    if deadline is not None:
+        remaining = deadline - perf_counter()
+        if remaining <= 0:
+            raise TimeoutError("금융 분석의 조회 시간이 초과됐습니다.")
+        options.update(connect_timeout=remaining, read_timeout=remaining, write_timeout=remaining)
+    return pymysql.connect(**options, cursorclass=pymysql.cursors.DictCursor)

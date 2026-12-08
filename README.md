@@ -21,7 +21,7 @@ flowchart TD
     L -->|Tool Calling| S
     S --> D[(정보계 MySQL)]
     S --> M[학습 모델 및 전처리 Artifacts]
-    L --> Q[Qwen3-1.7B + QLoRA Adapter]
+    L --> Q[Qwen3-4B-Instruct-2507 · GGUF Q5_K_M]
     X[(대외계: 결제·주문 수집)] --> E[ETL]
     Y[(정산계: 정산·지급·입금)] --> E
     E --> D
@@ -73,8 +73,8 @@ flowchart TD
 
 ### 금융 LLM 에이전트
 
-- 공개 모델: Qwen3-1.7B
-- 학습 방식: NF4 4-bit QLoRA, Non-Thinking 응답 방식
+- 기반 모델: Qwen3-4B-Instruct-2507
+- 배포 모델: QLoRA 파인튜닝 결과를 병합한 GGUF Q5_K_M, llama.cpp CUDA 추론
 - 구현 방향: Transformers, LangChain / LangGraph, Structured Output, Tool Calling
 - 외부 상용 LLM API와 RAG는 구현 범위에서 제외합니다.
 - 에이전트는 기본 통계, 기간 비교, 추이, 예측, 이상탐지, 입점사 군집, 결제 패턴 군집, 연관규칙, `dynamic_analysis` 도구를 사용합니다.
