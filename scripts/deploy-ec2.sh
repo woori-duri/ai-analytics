@@ -25,7 +25,10 @@ image="wooriduri-ai:$revision"
 docker build -t "$image" .
 # Validate the real Python 3.12 runtime without production credentials or network.
 docker run --rm --network none --env ETL_MYSQL_INTEGRATION=0 \
+    --env PYTHONPATH=/app \
     --mount "type=bind,src=$PWD/tests,dst=/tests,readonly" \
+    --mount "type=bind,src=$PWD/scripts,dst=/app/scripts,readonly" \
+    --mount "type=bind,src=$PWD/training-data/llm,dst=/app/training-data/llm,readonly" \
     --entrypoint python "$image" -m unittest discover -s /tests -v
 docker container inspect wooriduri-ai >/dev/null
 if docker container inspect wooriduri-ai-rollback >/dev/null 2>&1; then
