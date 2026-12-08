@@ -48,7 +48,7 @@ docker stop wooriduri-ai >/dev/null
 docker rename wooriduri-ai wooriduri-ai-rollback
 renamed=true
 docker run -d --name wooriduri-ai --restart unless-stopped \
-    --env-file .env -p 8000:8000 \
+    --env-file .env --network host \
     --log-opt max-size=10m --log-opt max-file=3 "$image" >/dev/null
 ready=false
 for attempt in {1..60}; do
