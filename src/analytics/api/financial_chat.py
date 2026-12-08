@@ -1,18 +1,19 @@
-# 담당자: 최윤하 | 날짜: 2026-12-07 | 기능: 인가된 금융 질문을 정보계 분석 그래프에 전달하고 응답의 구간별 시간을 제공한다.
+# 담당자: 최윤하 | 날짜: 2026-12-08 | 기능: 인가된 금융 질문의 조회 기간을 정하고 현재 질문의 대상 선별과 이전 대화의 대상 참조를 구분한다.
 from datetime import UTC, datetime, timedelta
 import os
 from time import perf_counter
 from typing import Annotated
 
 import pandas as pd
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
-from analytics.api.reports import Access, Period, filters, latest_observation, report_cursor, select
+from analytics.api.reports import Access, Period, default_report_period, filters, latest_observation, report_cursor, select
 from analytics.etl import SEOUL_OFFSET
-from analytics.financial_agent import RemotePlanner, build_agent, build_entity_guard
+from analytics.financial_agent import RemotePlanner, build_agent, build_entity_guard, grounded_calls, selection_link
 from analytics.financial_contract import AnalysisPlan, validate_call
+from analytics.financial_context import follow_up, next_context, planner_industry_map, read_context, write_context
 from analytics.financial_response import present, response, safe_json
 from analytics.financial_tools import registry
 
@@ -22,19 +23,23 @@ router = APIRouter(prefix="/api/analytics", tags=["analytics"])
 class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+    context_token: Annotated[str, StringConstraints(min_length=1, max_length=16384)] | None = None
 
 
-# 담당자: 최윤하 | 날짜: 2026-12-07 | 기능: 해당 범위의 완료 관측일, 식별자 조합과 업종 코드 이름을 정보계에서 조회한다.
+# 담당자: 최윤하 | 날짜: 2026-12-07 | 기능: 완료 관측일과 리포트 기본 기간, 인가 범위의 식별자를 정보계에서 조회한다.
 def observation(scope):
     where = filters(scope)
     yesterday = (datetime.now(UTC) + SEOUL_OFFSET).date() - timedelta(days=1)
     with report_cursor() as cursor:
         as_of = latest_observation(cursor, where)["latest_observed_date"]
+        default_period = default_report_period(cursor, where, as_of)
         if as_of is None:
             as_of = select(cursor, "analytics_payment", "MAX(payment_date) AS last_payment",
                            where, "payment_date <= %s", (yesterday,))[0]["last_payment"]
         if as_of is None:
-            return None, [], {}
+            return None, [], {}, None
+        if default_period:
+            as_of = max(as_of, default_period.end_date)
         entities = select(cursor, "analytics_payment", "DISTINCT industry, platform_id, merchant_id",
                           where, "payment_date <= %s", (as_of,))
         entities += select(cursor, "analytics_merchant_daily", "DISTINCT industry, platform_id, merchant_id",
@@ -53,12 +58,17 @@ def observation(scope):
         except HTTPException:
             # 정보계 전용 계정은 코드만 조회할 수 있다.
             pass
-    return as_of, entities, industry_map
+    return as_of, entities, industry_map, default_period
 
 
-# 담당자: 최윤하 | 날짜: 2026-12-07 | 기능: 정보계 조회와 에이전트 구간별 시간을 측정하고 캐시를 금지한다.
+# 담당자: 최윤하 | 날짜: 2026-12-08 | 기능: 인증된 문맥을 검증하고 현재 질문의 선별 조건 및 다음 대화 토큰을 처리한다.
 @router.post("/chat")
-def chat(request: ChatRequest, scope: Access):
+def chat(
+    request: ChatRequest,
+    scope: Access,
+    http_request: Request,
+    user: Annotated[str | None, Header(alias="X-Analytics-User", min_length=1, max_length=128)] = None,
+):
     started = perf_counter()
     observation_ms = None
 
@@ -73,8 +83,23 @@ def chat(request: ChatRequest, scope: Access):
         }
         return JSONResponse(payload, status_code=status_code, headers={"Cache-Control": "private, no-store"})
 
+    context = None
+    role = http_request.headers.get("X-Analytics-Role", "")
+    signing_key = os.getenv("ANALYTICS_INTERNAL_KEY")
+    if request.context_token:
+        if not user or not signing_key:
+            return to_http(response("error", "대화 문맥에는 인증된 사용자 정보가 필요합니다."), status_code=400)
+        context = read_context(request.context_token, signing_key, user, role, scope)
+        if context is None:
+            return to_http(response("clarify", "대화 문맥이 만료되었거나 유효하지 않습니다. 새 분석을 시작해 주세요."), status_code=409)
+    link = selection_link(request.question)
+    if user and context is None and not link:
+        continued = follow_up(request.question, None)
+        if continued.message:
+            return to_http(response("clarify", continued.message))
+
     try:
-        as_of, entities, industry_map = observation(scope)
+        as_of, entities, industry_map, default_period = observation(scope)
         observation_ms = round((perf_counter() - started) * 1000, 2)
     except HTTPException as error:
         if error.status_code != 503:
@@ -104,11 +129,56 @@ def chat(request: ChatRequest, scope: Access):
         filters(scope, period)
 
     frame = pd.DataFrame(entities, columns=["industry", "platform_id", "merchant_id"])
+    entity_guard = build_entity_guard(frame, industry_map)
+    period_for_plan = default_period.model_dump(
+        mode="json", include={"start_date", "end_date"},
+    ) if default_period else None
+    continued = None
+    if user and (context or link):
+        context_question = request.question
+        explicit_target = any(entity_guard[3](request.question).values())
+        if link and not explicit_target:
+            try:
+                calls = grounded_calls(request.question, as_of, period_for_plan)
+            except ValueError:
+                calls = None
+            if calls and any(call.get("foreach") for call in calls):
+                context_question = request.question[:link.end()]
+        continued = follow_up(context_question, context, explicit_target=explicit_target)
+        if continued.message:
+            return to_http(response("clarify", continued.message, as_of.isoformat()))
+    if continued and continued.target is not None:
+        try:
+            entity_guard[1](request.question, [{"arguments": continued.target}])
+            filters(scope, Period.model_validate({"start_date": as_of, "end_date": as_of, **continued.target}))
+        except (ValueError, HTTPException):
+            return to_http(response(
+                "clarify", "이전 조회 대상과 현재 조건을 함께 확인할 수 없습니다. 다시 조회할 대상 코드를 알려주세요.",
+                as_of.isoformat(),
+            ))
+    context_resolved = bool(continued and (continued.target is not None or continued.period is not None))
+    if continued and continued.period is not None:
+        period_for_plan = continued.period
     workflow = build_agent(
-        RemotePlanner(url, key, timeout=85), registry(scope, as_of, request.question), AnalysisPlan.model_validate,
-        validate_call, safe_json, present, check_scope=check_scope, entity_guard=build_entity_guard(frame, industry_map),
+        RemotePlanner(url, key, timeout=85),
+        registry(scope, as_of, request.question, forecast_through=default_period.end_date if default_period else None),
+        AnalysisPlan.model_validate,
+        validate_call, safe_json, present, check_scope=check_scope, entity_guard=entity_guard,
     )
     result = workflow.invoke({
-        "question": request.question, "data_as_of": as_of.isoformat(), "industry_map": industry_map,
+        "question": request.question, "data_as_of": as_of.isoformat(),
+        "industry_map": planner_industry_map(industry_map), "default_period": period_for_plan,
+        "context_target": continued.target if continued else None,
+        "context_resolved": context_resolved,
     })
-    return to_http(result["response"], graph=result)
+    payload = result["response"]
+    if user and signing_key:
+        state = next_context(result, context, continued=continued)
+        if state:
+            payload["metadata"]["context_token"] = write_context(state, signing_key, user, role, scope)
+            ranking = state["ranking"]
+            payload["metadata"]["follow_up_ranks"] = [
+                index for index, target in enumerate(ranking["targets"], 1)
+                if target and ranking.get("period")
+            ] if ranking else []
+    return to_http(payload, graph=result)

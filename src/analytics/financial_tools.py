@@ -1,6 +1,7 @@
-# 담당자: 최윤하 | 날짜: 2026-12-07 | 기능: 인가된 정보계 데이터로 금융 Tool 9개를 실행한다.
+# 담당자: 최윤하 | 날짜: 2026-12-08 | 기능: 정보계 거래를 승인·취소 시점별로 집계하고 기존 머신러닝 리포트를 호출한다.
 from datetime import date, timedelta
 from functools import partial
+from operator import eq, ge, gt, le, lt
 import re
 
 import pandas as pd
@@ -18,17 +19,7 @@ MODEL_TOOLS = {
     "analyze_payment_clusters": models.get_payment_report,
     "find_association_rules": partial(models.get_association_report, include_empty=True),
 }
-METRICS = {
-    "transaction_count": ("transaction_key", "size"),
-    "payment_amount_sum": ("payment_amount", "sum"),
-    "payment_amount_mean": ("payment_amount", "mean"),
-    "cancel_amount_sum": ("cancel_amount", "sum"),
-    "merchant_count": ("merchant_pair", "nunique"),
-    "platform_count": ("platform_id", "nunique"),
-}
-
-
-# 담당자: 최윤하 | 날짜: 2026-12-07 | 기능: 승인일과 취소일로 필요한 결제만 조회하고 범위 및 행 한도를 적용한다.
+# 담당자: 최윤하 | 날짜: 2026-12-08 | 기능: 승인일과 취소일로 필요한 결제만 조회하고 범위 및 행 한도를 적용한다.
 def facts(scope, period, *, include_cancellations=False):
     where = filters(scope, period)
     with report_cursor() as cursor:
@@ -57,113 +48,146 @@ def facts(scope, period, *, include_cancellations=False):
     return frame, failure
 
 
-# 담당자: 최윤하 | 날짜: 2026-12-07 | 기능: 학습된 지표를 집계하고 필요 시 동일 결제 집단의 취소건수와 취소율을 계산한다.
-def grouped(frame, keys, metrics):
-    frame = frame.assign(
-        merchant_pair=pd.Series(
-            list(zip(frame["platform_id"], frame["merchant_id"])), index=frame.index, dtype=object,
-        ).where(frame["merchant_id"].notna()),
-        canceled=frame["canceled_at"].notna().astype(int),
-    )
+# 담당자: 최윤하 | 날짜: 2026-12-08 | 기능: 승인일과 취소일 기준 집계 및 원승인 집단의 취소율을 산출한다.
+def grouped(frame, keys, period, detail):
+    start, end = pd.Timestamp(period.start_date), pd.Timestamp(period.end_date)
+    cutoff = end + pd.Timedelta(days=1)
+    frame = snapshot_transactions(frame, as_of=cutoff)
+    for name, value in detail.items():
+        frame = frame.loc[frame[name].eq(value).fillna(False)]
+    paid = frame["payment_date"].between(start, end)
+    canceled = frame["canceled_at"].ge(start) & frame["canceled_at"].lt(cutoff)
+    frame = frame.loc[paid | canceled].copy()
+    if frame.empty:
+        return None
+
+    paid, canceled = paid.loc[frame.index], canceled.loc[frame.index]
+    frame["merchant_pair"] = pd.Series(
+        list(zip(frame["platform_id"], frame["merchant_id"])), index=frame.index, dtype=object,
+    ).where(paid & frame["merchant_id"].notna() & frame["platform_id"].notna())
+    frame["event_date"] = frame["payment_date"].where(paid, frame["canceled_at"].dt.normalize())
+    frame["approved_amount"] = frame["payment_amount"].where(paid)
+    frame["approved_platform"] = frame["platform_id"].where(paid)
+    frame["paid"] = paid.astype(int)
+    frame["event_cancel"] = canceled.astype(int)
+    frame["event_cancel_amount"] = frame["cancel_amount"].where(canceled, 0)
+    frame["cohort_cancel"] = (paid & frame["canceled_at"].notna()).astype(int)
+
     aggregations = {
-        name: pd.NamedAgg(*METRICS[name]) for name in metrics
+        "transaction_count": ("paid", "sum"),
+        "payment_amount_sum": ("approved_amount", "sum"),
+        "payment_amount_mean": ("approved_amount", "mean"),
+        "cancel_amount_sum": ("event_cancel_amount", "sum"),
+        "cancel_count": ("event_cancel", "sum"),
+        "merchant_count": ("merchant_pair", "nunique"),
+        "platform_count": ("approved_platform", "nunique"),
+        "cohort_cancel": ("cohort_cancel", "sum"),
     }
-    aggregations.update(cancel_count=pd.NamedAgg("canceled", "sum"), denominator=pd.NamedAgg("canceled", "size"))
+    if "payment_date" in keys:
+        # 취소액과 순매출은 취소 발생일에, 취소율은 원승인일에 귀속한다.
+        separate = frame.loc[paid & canceled & frame["payment_date"].ne(frame["canceled_at"].dt.normalize())].copy()
+        frame.loc[separate.index, ["event_cancel", "event_cancel_amount"]] = 0
+        separate["event_date"] = separate["canceled_at"].dt.normalize()
+        separate[["paid", "cohort_cancel"]] = 0
+        separate[["merchant_pair", "approved_amount", "approved_platform"]] = None
+        frame = pd.concat([frame, separate], ignore_index=True)
+        frame["payment_date"] = frame["event_date"]
     if keys:
         result = frame.groupby(keys, dropna=False, observed=True).agg(**aggregations).reset_index()
     else:
-        result = pd.DataFrame([{
-            name: frame[agg.column].agg(agg.aggfunc) for name, agg in aggregations.items()
-        }])
-    denominator = result.pop("denominator")
-    result["cancel_rate"] = result["cancel_count"].div(denominator.where(denominator.ne(0)))
+        result = pd.DataFrame([{name: frame[column].agg(op) for name, (column, op) in aggregations.items()}])
+    denominator = result["transaction_count"]
+    result["cancel_rate"] = result.pop("cohort_cancel").div(denominator.where(denominator.ne(0)))
+    result["net_sales"] = result["payment_amount_sum"] - result["cancel_amount_sum"]
     return result
 
 
-# 담당자: 최윤하 | 날짜: 2026-12-07 | 기능: 동적 분석 필터, 그룹별 취소 지표 및 이전 기간 비교를 적용한다.
-def dynamic(scope, arguments, question, as_of):
+# 담당자: 최윤하 | 날짜: 2026-12-08 | 기능: 그룹별 현재·비교 기간 지표와 증감을 계산하고 조건과 순위를 적용한다.
+def dynamic(scope, arguments):
     selected = arguments["filters"].model_dump(mode="json", exclude_none=True)
     period = Period.model_validate(selected)
-    keys, metrics = list(arguments["group_by"]), list(arguments["metrics"])
-    # 질문에 명시된 범주별 비교는 기존 그룹화 컬럼을 사용한다.
-    for label, key in (("업종", "industry"), ("플랫폼", "platform_id")):
-        if re.search(label + r"\s*별", question) and key not in keys:
-            keys.append(key)
-    if len(keys) > 3:
-        return models.unavailable("TOO_MANY_GROUPS")
-
-    cancel_requested = bool(re.search(r"취소\s*(?:율|건|비율)", question))
-    comparison = bool(re.search(r"(?:직전|이전|전기)\s*(?:동일\s*)?기간|전기\s*대비", question))
+    keys = list(arguments["group_by"])
+    if "merchant_id" in keys and "platform_id" not in keys:
+        keys.insert(keys.index("merchant_id"), "platform_id")
+    metrics = arguments["metrics"]
     detail = {
         name: value for name, value in selected.items()
         if name not in {*ENTITIES, "start_date", "end_date"}
     }
 
-    def load(period, cutoff):
-        frame, failure = facts(scope, period)
+    def load(window):
+        frame, failure = facts(scope, window, include_cancellations=True)
         if failure or frame.empty:
             return None, failure
-        frame = snapshot_transactions(frame, as_of=pd.Timestamp(cutoff + timedelta(days=1)))
-        for name, value in detail.items():
-            frame = frame.loc[frame[name].eq(value).fillna(False)]
-        return (grouped(frame, keys, metrics) if not frame.empty else None), None
+        return grouped(frame, keys, window, detail), None
 
-    compare_groups = comparison and "payment_date" not in keys
-    current, failure = load(period, period.end_date if compare_groups else as_of)
+    current, failure = load(period)
     if failure:
         return models.unavailable(failure)
     if current is None:
         return {"status": "NO_DATA"}
-    sort_by = arguments.get("sort_by")
-    descending = arguments["descending"]
-    if cancel_requested and re.search(r"높은|낮은|상위|하위|순위", question):
-        sort_by = "cancel_rate" if re.search(r"취소\s*(?:율|비율)", question) else "cancel_count"
-        descending = not bool(re.search(r"낮은|하위|오름차순", question))
-    output_metrics = metrics + (["cancel_count", "cancel_rate"] if cancel_requested else [])
-    output = current[keys + output_metrics].copy()
+    output = current[keys + metrics].copy()
     notes = []
+    if any(metric in metrics for metric in ("cancel_count", "cancel_amount_sum", "net_sales")):
+        notes.append("취소액과 취소건수는 취소 발생일 기준이며, 순매출은 기간 승인액에서 기간 취소액을 뺀 값입니다.")
+    if "cancel_rate" in metrics:
+        notes.append("취소율은 해당 기간 승인 건 중 기간 종료일까지 취소된 건의 비율입니다.")
     previous_period = None
-    if cancel_requested:
-        notes.append("취소율은 선택된 결제 중 데이터 기준일까지 취소된 결제 비율입니다.")
-    if compare_groups:
-        days = (period.end_date - period.start_date).days + 1
-        previous_period = period.model_copy(update={
-            "start_date": period.start_date - timedelta(days=days),
-            "end_date": period.start_date - timedelta(days=1),
-        })
-        # 각 결제 집단에 해당 기간 종료일까지 동일한 관측 규칙을 사용한다.
-        previous, previous_failure = load(previous_period, previous_period.end_date)
-        if previous_failure:
-            return models.unavailable(previous_failure)
-        for metric in output_metrics:
-            output[metric + "_previous"] = float("nan")
-        if previous is not None:
-            output = output.drop(columns=[metric + "_previous" for metric in output_metrics])
-            previous = previous[keys + output_metrics].rename(
-                columns={metric: metric + "_previous" for metric in output_metrics}
-            )
-            output = output.merge(previous, on=keys, how="left") if keys else output.join(previous)
-        for metric in output_metrics:
-            baseline = output[metric + "_previous"]
-            output[metric + "_change_ratio"] = (output[metric] - baseline).div(baseline.where(baseline.ne(0)))
-        if cancel_requested:
-            notes[0] = "기간 비교의 취소율은 각 기간 종료일까지 취소된 결제의 비율입니다."
-        notes.append("전기 지표가 없거나 0이면 증감률을 표시하지 않습니다.")
-    elif comparison:
-        notes.append("일자별 그룹에는 전기 대비 증감률을 제공하지 않습니다.")
+    comparison = arguments.get("comparison")
+    if comparison:
+        if comparison == "previous":
+            days = (period.end_date - period.start_date).days + 1
+            previous_period = period.model_copy(update={
+                "start_date": period.start_date - timedelta(days=days),
+                "end_date": period.start_date - timedelta(days=1),
+            })
+        else:
+            previous_period = period.model_copy(update=comparison.model_dump())
+        previous, failure = load(previous_period)
+        if failure:
+            return models.unavailable(failure)
+        join_keys = keys.copy()
+        if "payment_date" in keys:
+            join_keys = ["day_offset" if key == "payment_date" else key for key in keys]
+            output["day_offset"] = (output["payment_date"] - pd.Timestamp(period.start_date)).dt.days
+            if previous is not None:
+                previous["day_offset"] = (previous["payment_date"] - pd.Timestamp(previous_period.start_date)).dt.days
+        prior_columns = {metric: metric + "_previous" for metric in metrics}
+        if previous is None:
+            output = output.assign(**dict.fromkeys(prior_columns.values(), float("nan")))
+        else:
+            previous = previous[join_keys + metrics].rename(columns=prior_columns)
+            output = output.merge(previous, on=join_keys, how="left") if join_keys else output.join(previous)
+        output = output.drop(columns="day_offset", errors="ignore")
+        for metric in metrics:
+            baseline = output[prior_columns[metric]]
+            difference = output[metric] - baseline
+            output[metric + "_difference"] = difference
+            output[metric + "_change_ratio"] = difference.div(baseline.where(baseline.gt(0)))
+        notes.append("비교 기간 지표가 없으면 차이와 증감률을 비우며, 비교값이 0 이하이면 증감률을 비웁니다.")
+        if "payment_date" in keys:
+            notes.append("일자별 비교는 각 기간 시작일부터 같은 순번의 날짜를 짝지어 계산합니다.")
+
+    operators = {"gt": gt, "gte": ge, "lt": lt, "lte": le, "eq": eq}
+    for condition in arguments["having"]:
+        matches = operators[condition.operator](output[condition.metric], condition.value)
+        output = output.loc[matches.fillna(False)]
+    sort_by = arguments.get("sort_by")
     if sort_by:
-        output = output.sort_values(sort_by, ascending=not descending, kind="stable")
+        output = output.sort_values(sort_by, ascending=not arguments["descending"], kind="stable")
     limit = arguments["limit"]
+    if output.empty:
+        return {"status": "NO_DATA", "reason": "NO_MATCHING_GROUPS"}
     return {
         "status": "READY", "data": output.head(limit), "truncated": len(output) > limit,
-        "group_by": keys, "metrics": output_metrics, "notes": notes,
+        "group_by": keys, "metrics": metrics, "sort_by": sort_by, "notes": notes,
         "metadata": {"start_date": period.start_date, "end_date": period.end_date,
                      "previous_start_date": previous_period.start_date if previous_period else None,
                      "previous_end_date": previous_period.end_date if previous_period else None},
     }
 
 
-# 담당자: 최윤하 | 날짜: 2026-12-07 | 기능: 승인·취소 통계와 직전 동일 기간의 실측 결과를 계산한다.
+# 담당자: 최윤하 | 날짜: 2026-12-08 | 기능: 승인·취소 통계와 직전 동일 기간의 실측 결과를 계산한다.
 def statistics(name, scope, period, interval, question):
     comparison = name == "compare_periods"
     query = period
@@ -205,12 +229,12 @@ def statistics(name, scope, period, interval, question):
     return {"status": "READY", "data": data}
 
 
-# 담당자: 최윤하 | 날짜: 2026-12-07 | 기능: 검증된 도구 호출을 기존 통계·모델 함수에 연결한다.
-def execute(name, scope, as_of, question, **arguments):
+# 담당자: 최윤하 | 날짜: 2026-12-08 | 기능: 검증된 도구 호출을 기존 통계·모델 함수에 연결한다.
+def execute(name, scope, as_of, question, *, forecast_through=None, **arguments):
     if name == "dynamic_analysis":
-        return dynamic(scope, arguments, question, as_of)
+        return dynamic(scope, arguments)
     if name == "forecast_transactions":
-        origin = date.fromisoformat(str(arguments.get("origin_date") or as_of))
+        origin = date.fromisoformat(str(arguments.get("origin_date") or forecast_through or as_of))
         horizon = arguments["horizon"]
         period = models.ForecastPeriod(
             start_date=max(date(1700, 1, 1), origin - timedelta(days=27)), end_date=origin,
@@ -234,10 +258,10 @@ def execute(name, scope, as_of, question, **arguments):
     return statistics(name, scope, period, arguments.get("period", "daily"), question)
 
 
-def registry(scope, as_of, question):
+def registry(scope, as_of, question, *, forecast_through=None):
     return {
         name: StructuredTool.from_function(
-            func=partial(execute, name, scope, as_of, question), name=name,
+            func=partial(execute, name, scope, as_of, question, forecast_through=forecast_through), name=name,
             description=name, args_schema=schema,
         )
         for name, schema in SCHEMAS.items()
