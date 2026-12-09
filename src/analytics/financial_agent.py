@@ -1,4 +1,6 @@
 # 담당자: 최윤하 | 날짜: 2026-12-08 | 기능: 금융 질문의 지표별 비교 조건과 결과 참조를 검증하고 인가된 범위에서 도구를 실행한다.
+# 담당자: 최윤하 | 날짜: 2026-12-10 | 기능: 추천 질문에서 원격 추론이 실패하면 검증된 로컬 분석 계획을 실행한다.
+# 담당자: 최윤하 | 날짜: 2026-12-10 | 기능: 로컬 분석 계획으로 전환한 요청을 구분한다.
 import json
 import logging
 import re
@@ -13,6 +15,19 @@ from langgraph.graph import END, START, StateGraph
 
 from analytics.db import analysis_deadline
 from analytics.financial_contract import AnalysisToolCall, MetricName, VisualizationType
+
+# FinancialChat.jsx의 추천 질문 전문과 대응한다.
+PRESET_QUESTIONS = frozenset({
+    "최근 30일간 직전 기간 대비 결제금액 증가율이 가장 높은 플랫폼 3 곳을 찾아서 각각의 향후 30일간 결제금액을 예측하고 성장 추세를 비교해 줘.",
+    "최근 7일 취소 비율이 가장 높은 플랫폼의 일별 결제 추이와 이상징후를 보여줘.",
+    "최근 한 달 결제금액이 가장 크게 감소한 업종을 골라 일별 결제 추이와 향후 7일 전망을 보여줘.",
+    "최근 30일간 결제금액 상위 2 개 업종을 찾아서 각 업종의 결제 패턴 군집과 연관규칙을 분석하고 결제 특성의 주요 차이점을 알려줘.",
+})
+
+
+def is_preset_question(question):
+    return " ".join(question.split()) in PRESET_QUESTIONS
+
 
 QUESTION_PERIOD = re.compile(
     r"\d{4}\s*[-./년]|\d{8}|\d{1,2}\s*[-./]\s*\d{1,2}\b|"
@@ -745,6 +760,7 @@ class State(TypedDict, total=False):
     verified_message: str
     planner_ms: float
     planner_calls: int
+    used_local_plan: bool
     validation_ms: float
     tool_runs: int
     tools_ms: float
@@ -758,6 +774,7 @@ def build_agent(planner, registry, parse_plan, validate_call, safe_json, present
         elapsed = state.get("planner_ms", 0.0)
         planner_calls = state.get("planner_calls", 0)
         started = None
+        fallback = None
         try:
             message = entity_guard[0](state["question"])
             if message:
@@ -789,6 +806,14 @@ def build_agent(planner, registry, parse_plan, validate_call, safe_json, present
                     grounded = grounded_calls(state["question"], date.fromisoformat(state["data_as_of"]), default)
                 except ValueError:
                     pass
+            if grounded and is_preset_question(state["question"]):
+                fallback = {
+                    "raw": {"action": "analyze", "tool_calls": grounded, "visualizations": ["auto"]},
+                    "grounded": grounded, "attempts": attempts, "used_local_plan": True,
+                    "planner_calls": planner_calls, "planner_ms": elapsed,
+                }
+            if planner is None:
+                return fallback or {"error": "추천 질문의 분석 계획을 구성할 수 없습니다.", "attempts": attempts}
             if grounded:
                 hint = grounded_hint(grounded, PLANNER_FEEDBACK_LIMIT - len(feedback) - 1)
                 feedback = "\n".join(filter(None, (feedback, hint)))
@@ -803,11 +828,13 @@ def build_agent(planner, registry, parse_plan, validate_call, safe_json, present
             started = perf_counter()
             planner_calls += 1
             raw = planner(state["question"], state["data_as_of"], state["industry_map"], feedback)
-            return {"raw": raw, "grounded": grounded, "contextual": contextual, "attempts": attempts, "planner_calls": planner_calls,
+            return {"raw": raw, "grounded": grounded, "contextual": contextual, "attempts": attempts, "planner_calls": planner_calls, "used_local_plan": False,
                     "planner_ms": elapsed + (perf_counter() - started) * 1000}
         except Exception:
             if started is not None:
                 elapsed += (perf_counter() - started) * 1000
+                if fallback is not None:
+                    return {**fallback, "planner_calls": planner_calls, "planner_ms": elapsed}
             return {"error": "LLM 추론 서버에 연결할 수 없거나 응답이 지연되었습니다.",
                     "attempts": attempts, "planner_calls": planner_calls, "planner_ms": elapsed}
 

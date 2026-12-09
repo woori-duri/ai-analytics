@@ -1,0 +1,7 @@
+[Unit]
+Description=Wooriduri Analytics ETL
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env docker exec wooriduri-ai python -m analytics.etl
