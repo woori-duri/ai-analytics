@@ -5,7 +5,7 @@
 set -euo pipefail
 revision=${1:?Commit SHA required}
 [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || exit 2
-for dependency in docker curl git runuser flock python3; do
+for dependency in docker curl git runuser flock python3 systemctl install; do
     command -v "$dependency" >/dev/null
 done
 cd /home/ssm-user/apps/ai-analytics
@@ -66,4 +66,7 @@ done
 test "$ready" = true
 trap - ERR INT TERM
 docker rm wooriduri-ai-rollback >/dev/null
+install -m 0644 ci/systemd/wooriduri-analytics-etl.{service,timer} /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now wooriduri-analytics-etl.timer
 echo "Python deployment succeeded: $revision"

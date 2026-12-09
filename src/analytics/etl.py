@@ -1,10 +1,12 @@
-# 담당자: 최윤하 | 날짜: 2026-11-30 | 기능: 은행 내부 거래를 검증·통합하여 정보계 분석 테이블에 원자적으로 적재한다.
+# 담당자: 최윤하 | 날짜: 2026-12-09 | 기능: 은행 내부 거래를 검증·통합하여 정보계 분석 테이블에 원자적으로 적재한다.
 """은행 내부 스키마만 참조하는 재실행 가능한 ETL."""
 
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from hashlib import sha256
 import json
+import logging
 
 from analytics.db import connect
 
@@ -15,20 +17,24 @@ QUERIES = {
                o.pg_id AS order_pg_id, o.pg_payment_id AS order_payment_id,
                o.order_amount_krw, o.canceled_amount_krw, o.currency AS order_currency,
                o.source_revision AS order_revision, o.service_completed_at,
-               o.contract_snapshot, o.account_snapshot, i.industry_code AS industry
+               CAST(pl.platform_id AS CHAR) AS analytics_platform_id,
+               CAST(merchant.merchant_id AS CHAR) AS analytics_merchant_id,
+               i.industry_code AS industry
         FROM bank_interface_db.interface_pg_payment p
         LEFT JOIN bank_interface_db.interface_message m ON m.message_id=p.source_message_id
         LEFT JOIN bank_interface_db.interface_platform_order o
           ON o.platform_id=p.platform_id AND o.order_id=p.order_id
         LEFT JOIN bank_settlement_db.platform pl ON pl.platform_code=p.platform_id
+        LEFT JOIN bank_settlement_db.merchant merchant
+          ON merchant.platform_id=pl.platform_id AND merchant.merchant_code=o.merchant_id
         LEFT JOIN bank_settlement_db.industry i ON i.industry_id=pl.industry_id
         ORDER BY p.payment_record_id
     """,
     "payouts": """
         SELECT p.*, s.contract_id, s.approved_at, s.approval_mode,
-               s.platform_fee_amount, s.seller_settlement_amount,
-               r.pg_payment_id AS payment_record_id, pl.platform_code AS platform_id,
-               m.merchant_code AS merchant_id, i.industry_code AS industry,
+               s.platform_payout_amount, s.seller_settlement_amount,
+               r.pg_payment_id AS payment_record_id, CAST(pl.platform_id AS CHAR) AS platform_id,
+               CAST(m.merchant_id AS CHAR) AS merchant_id, i.industry_code AS industry,
                t.status AS transfer_status, t.amount AS transfer_amount,
                t.attempt_count, t.failure_reason, t.completed_at
         FROM bank_settlement_db.settlement_payout_instruction p
@@ -44,14 +50,13 @@ QUERIES = {
         ORDER BY p.payout_id
     """,
     "deposits": """
-        SELECT d.*, pl.platform_code AS platform_id,
+        SELECT d.*, CAST(ip.platform_id AS CHAR) AS platform_id,
                COUNT(DISTINCT p.payment_record_id) AS payment_count
         FROM bank_core_db.core_deposit d
         LEFT JOIN bank_interface_db.interface_platform ip
           ON ip.fund_account_id=d.account_id AND ip.pg_id=d.pg_id
-        LEFT JOIN bank_settlement_db.platform pl ON pl.platform_id=ip.platform_id
         LEFT JOIN bank_interface_db.interface_pg_payment p ON p.deposit_id=d.deposit_id
-        GROUP BY d.deposit_id
+        GROUP BY d.deposit_id, ip.platform_id
         ORDER BY d.deposit_id
     """,
 }
@@ -64,6 +69,19 @@ KEYS = {
 }
 
 SEOUL_OFFSET = timedelta(hours=9)
+LOG = logging.getLogger(__name__)
+LOCK_NAME = "bank_analytics_db.operational_etl"
+DAILY_TOTALS = (
+    "gross_sales", "transaction_count", "cancel_amount", "cancel_count", "net_sales",
+    "merchant_paid_amount", "platform_fee_amount", "settlement_count",
+)
+
+
+# 담당자: 최윤하 | 날짜: 2026-12-09 | 기능: Mock 예약 접두사와 충돌할 수 있는 운영 거래 키를 길이 제한 내에서 별도 표현으로 저장한다.
+def live_reference(value, mock_prefix):
+    if value.startswith((mock_prefix, "WD-LIVE-")):
+        return "WD-LIVE-" + sha256(value.encode()).hexdigest()
+    return value
 
 
 # 담당자: 최윤하 | 날짜: 2026-11-30 | 기능: 인터페이스 JSON 값의 구조와 형식을 확인하고 분석 필드를 추출한다.
@@ -101,7 +119,7 @@ def seoul_date(value):
     return (value + SEOUL_OFFSET).date()
 
 
-# 담당자: 최윤하 | 날짜: 2026-11-30 | 기능: 원천 결제를 검증하고 주문 일치 여부에 따라 입점사 귀속을 결정한다.
+# 담당자: 최윤하 | 날짜: 2026-12-09 | 기능: 원천 결제를 검증하고 주문 일치 여부에 따라 입점사 귀속을 결정한다.
 def transform_payments(rows, loaded_at):
     result = []
     seen_ids, seen_business = set(), set()
@@ -156,8 +174,10 @@ def transform_payments(rows, loaded_at):
         result.append({
             "payment_record_id": row["payment_record_id"], "industry": row.get("industry"),
             "source_lineage": json.dumps(lineage), "source_revision": row["source_revision"],
-            "loaded_at": loaded_at, "platform_id": row["platform_id"],
-            "merchant_id": row["order_merchant_id"] if order_matched else None,
+            "loaded_at": loaded_at,
+            "platform_id": row.get("analytics_platform_id") or row["platform_id"],
+            "merchant_id": (row.get("analytics_merchant_id") or row["order_merchant_id"])
+            if order_matched else None,
             "pg_id": row["pg_id"],
             "payment_id": row["payment_id"], "order_id": row["order_id"],
             "payment_amount": gross, "cancel_amount": canceled,
@@ -185,7 +205,7 @@ def transform_payments(rows, loaded_at):
     return result
 
 
-# 담당자: 최윤하 | 날짜: 2026-11-30 | 기능: 지급 지시와 계정계 이체를 대조하고 정산 분석 행을 생성한다.
+# 담당자: 최윤하 | 날짜: 2026-12-09 | 기능: 지급 지시와 계정계 이체를 대조하고 정산 분석 행을 생성한다.
 def transform_settlements(rows, payment_ids, loaded_at):
     result, seen = [], set()
     for row in rows:
@@ -201,7 +221,7 @@ def transform_settlements(rows, payment_ids, loaded_at):
                               and scheduled != amount(row["transfer_amount"], "이체")):
             raise ValueError(f"지급 금액 불일치: {key}")
         expected_field = ("seller_settlement_amount" if row["recipient_type"] == "MERCHANT"
-                          else "platform_fee_amount")
+                          else "platform_payout_amount")
         if row["recipient_type"] not in ("MERCHANT", "PLATFORM") or (
             row.get(expected_field) is not None
             and scheduled != amount(row[expected_field], "정산 계산")
@@ -260,7 +280,7 @@ def transform_deposits(rows, loaded_at):
     return result
 
 
-# 담당자: 최윤하 | 날짜: 2026-11-30 | 기능: 서울 기준 발생일에 결제·취소·성공 지급을 분리하여 입점사 일별 지표를 계산한다.
+# 담당자: 최윤하 | 날짜: 2026-12-09 | 기능: 서울 기준 발생일에 결제·취소·성공 지급을 분리하여 입점사 일별 지표를 계산한다.
 def aggregate_daily(payments, settlements, loaded_at):
     grouped = defaultdict(lambda: {"gross_sales": Decimal(0), "transaction_count": 0,
                                    "cancel_amount": Decimal(0), "cancel_count": 0,
@@ -268,10 +288,10 @@ def aggregate_daily(payments, settlements, loaded_at):
                                    "platform_fee_amount": Decimal(0), "settlement_count": 0})
     payment_keys = {}
     for payment in payments:
+        payment_keys[payment["payment_record_id"]] = payment
         if not payment["merchant_id"]:
             continue
         key = (payment["platform_id"], payment["merchant_id"], payment["payment_date"])
-        payment_keys[payment["payment_record_id"]] = payment
         item = grouped[key]
         item["industry"] = payment["industry"]
         item["gross_sales"] += payment["payment_amount"]
@@ -285,15 +305,16 @@ def aggregate_daily(payments, settlements, loaded_at):
             canceled_item["cancel_count"] += 1
     for settlement in settlements:
         payment = payment_keys.get(settlement["payment_record_id"])
-        if payment is None or settlement["transfer_status"] != "SUCCEEDED":
+        if not settlement["merchant_id"] or settlement["transfer_status"] != "SUCCEEDED":
             continue
-        if (settlement["platform_id"] != payment["platform_id"]
-                or settlement["merchant_id"] != payment["merchant_id"]):
+        if payment and (settlement["platform_id"] != payment["platform_id"]
+                        or (payment["merchant_id"] and
+                            settlement["merchant_id"] != payment["merchant_id"])):
             raise ValueError(f"지급·결제 귀속 불일치: {settlement['payout_id']}")
-        key = (payment["platform_id"], payment["merchant_id"],
+        key = (settlement["platform_id"], settlement["merchant_id"],
                seoul_date(settlement["completed_at"]))
         item = grouped[key]
-        item["industry"] = payment["industry"]
+        item["industry"] = settlement["industry"]
         if settlement["recipient_type"] == "MERCHANT":
             item["merchant_paid_amount"] += settlement["paid_amount"]
             item["settlement_count"] += 1
@@ -309,27 +330,34 @@ def aggregate_daily(payments, settlements, loaded_at):
     return result
 
 
-# 담당자: 최윤하 | 날짜: 2026-11-30 | 기능: 검증된 행을 고유 키 기준으로 삽입하거나 기존 정보계 행을 갱신한다.
-def upsert(cursor, table, rows):
+# 담당자: 최윤하 | 날짜: 2026-12-09 | 기능: 검증된 행을 고유 키 기준으로 삽입하거나 기존 정보계 행을 갱신한다.
+def upsert(cursor, table, rows, *, operational=False):
     if not rows:
         return
     columns = tuple(column for column in rows[0] if not column.startswith("_"))
     keys = KEYS[table]
     keys = (keys,) if isinstance(keys, str) else keys
     updates = [column for column in columns if column not in keys]
-    if table == "analytics_payment":
+    if table == "analytics_payment" and not operational:
         updates = [column for column in updates
                    if column not in ("order_revision", "source_revision")]
         updates.extend(("order_revision", "source_revision"))
 
     def update_value(column):
-        if table == "analytics_payment":
+        if table == "analytics_payment" and not operational:
             current = "`source_revision`"
             newer = (f"(VALUES(`source_revision`) >= {current} AND "
                      "COALESCE(VALUES(`order_revision`),0) >= COALESCE(`order_revision`,0))")
             if column == "source_revision":
                 return "`source_revision`=GREATEST(`source_revision`,VALUES(`source_revision`))"
             return f"`{column}`=IF({newer},VALUES(`{column}`),`{column}`)"
+        if operational and table == "analytics_merchant_daily":
+            if column in DAILY_TOTALS:
+                return f"`{column}`=COALESCE(`{column}`,0)+VALUES(`{column}`)"
+            if column == "outstanding_amount":
+                return "`outstanding_amount`=`outstanding_amount`"
+            if column == "industry":
+                return "`industry`=COALESCE(VALUES(`industry`),`industry`)"
         return f"`{column}`=VALUES(`{column}`)"
 
     sql = (f"INSERT INTO bank_analytics_db.`{table}` "
@@ -370,29 +398,104 @@ def load(cursor, rows_by_table):
         upsert(cursor, table, rows_by_table[table])
 
 
-# 담당자: 최윤하 | 날짜: 2026-11-30 | 기능: 동일 스냅샷의 은행 데이터를 읽고 검증 후 정보계 네 테이블을 한 번에 커밋한다.
+# 담당자: 최윤하 | 날짜: 2026-12-09 | 기능: 운영 거래의 정보계 식별자를 Mock과 분리하고 결제와 지급의 연결을 유지한다.
+def separate_live_keys(rows):
+    for row in rows["analytics_payment"]:
+        row["payment_record_id"] = -row["payment_record_id"]
+        payment_id = live_reference(row["payment_id"], "WD-MOCK-")
+        if payment_id != row["payment_id"]:
+            lineage = json.loads(row["source_lineage"])
+            lineage["payment_id"] = row["payment_id"]
+            row["source_lineage"] = json.dumps(lineage)
+            row["payment_id"] = payment_id
+    for row in rows["analytics_settlement"]:
+        row["payout_id"] = -row["payout_id"]
+        row["seller_settlement_item_id"] = -row["seller_settlement_item_id"]
+        if row["payment_record_id"] is not None:
+            row["payment_record_id"] = -row["payment_record_id"]
+    for row in rows["analytics_deposit"]:
+        row["deposit_id"] = -row["deposit_id"]
+        row["bank_transaction_ref"] = live_reference(row["bank_transaction_ref"], "WD-BANK-")
+
+
+# 담당자: 최윤하 | 날짜: 2026-12-09 | 기능: 직전 적재본과 현재 스냅샷의 운영 집계 차이를 구해 같은 날짜의 기존 Mock 집계를 보존한다.
+def daily_changes(cursor, rows, loaded_at):
+    previous = {}
+    for table in ("analytics_payment", "analytics_settlement"):
+        key = KEYS[table]
+        updated_ids = {row[key] for row in rows[table]}
+        previous[table] = []
+        if updated_ids:
+            cursor.execute(f"SELECT * FROM bank_analytics_db.`{table}` WHERE `{key}` < 0")
+            previous[table] = [row for row in cursor.fetchall() if row[key] in updated_ids]
+    old_daily = aggregate_daily(
+        previous["analytics_payment"], previous["analytics_settlement"], loaded_at
+    )
+    keys = KEYS["analytics_merchant_daily"]
+    changes = {tuple(row[key] for key in keys): row for row in rows["analytics_merchant_daily"]}
+    reclassified = set()
+    for old in old_daily:
+        key = tuple(old[column] for column in keys)
+        row = changes.setdefault(key, dict(old, **dict.fromkeys(DAILY_TOTALS, 0)))
+        if row["industry"] != old["industry"]:
+            reclassified.add(key)
+        for column in DAILY_TOTALS:
+            row[column] -= old[column]
+    return [row for key, row in changes.items()
+            if key in reclassified or any(row[column] for column in DAILY_TOTALS)]
+
+
+# 담당자: 최윤하 | 날짜: 2026-12-09 | 기능: MySQL 잠금으로 중복 실행을 막고 전체 스냅샷의 원천 조회와 정보계 적재를 원자적으로 처리한다.
 def run(connection=None):
     own_connection = connection is None
     connection = connection or connect()
+    locked = False
     try:
-        connection.begin()
         with connection.cursor() as cursor:
+            cursor.execute(f"SELECT GET_LOCK('{LOCK_NAME}', 0) AS acquired")
+            acquired = cursor.fetchone()["acquired"]
+            if acquired == 0:
+                LOG.info("ETL skipped: another run holds the lock")
+                return None
+            if acquired != 1:
+                raise RuntimeError("ETL lock unavailable")
+            locked = True
+            cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            cursor.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT")
             source = extract(cursor)
             loaded_at = datetime.now(timezone.utc).replace(tzinfo=None)
-            rows_by_table = transform(source, loaded_at)
-            load(cursor, rows_by_table)
+            rows = transform(source, loaded_at)
+            separate_live_keys(rows)
+            rows["analytics_merchant_daily"] = daily_changes(cursor, rows, loaded_at)
+            for table in KEYS:
+                upsert(cursor, table, rows[table], operational=True)
         connection.commit()
-        return {"payments": len(rows_by_table["analytics_payment"]),
-                "settlements": len(rows_by_table["analytics_settlement"]),
-                "deposits": len(rows_by_table["analytics_deposit"]),
-                "merchant_daily": len(rows_by_table["analytics_merchant_daily"])}
+        return {"payments": len(rows["analytics_payment"]),
+                "settlements": len(rows["analytics_settlement"]),
+                "deposits": len(rows["analytics_deposit"]),
+                "merchant_daily": len(rows["analytics_merchant_daily"])}
     except Exception:
         connection.rollback()
         raise
     finally:
-        if own_connection:
-            connection.close()
+        try:
+            if locked and not own_connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(f"DO RELEASE_LOCK('{LOCK_NAME}')")
+        finally:
+            if own_connection:
+                connection.close()
 
 
 if __name__ == "__main__":
-    print(run())
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    LOG.info("ETL started")
+    try:
+        result = run()
+    except Exception as error:
+        # Driver messages can contain raw identifiers or values.
+        code = error.args[0] if error.args and isinstance(error.args[0], int) else None
+        LOG.error("ETL failed (%s, DB code=%s)", type(error).__name__, code)
+        raise SystemExit(1) from None
+    if result is not None:
+        LOG.info("ETL committed: %s", result)
