@@ -1,4 +1,4 @@
-# 담당자: 최윤하 | 날짜: 2026-11-30 | 기능: 합성 은행 거래와 가짜 연결로 ETL 검증·UPSERT·롤백을 재현한다.
+# 담당자: 최윤하 | 날짜: 2026-12-09 | 기능: 합성 은행 거래와 가짜 연결로 ETL 검증·UPSERT·롤백을 재현한다.
 """실제 대외계 적재 없이 실행하는 ETL 테스트."""
 
 import json
@@ -7,7 +7,8 @@ from decimal import Decimal
 import unittest
 
 from analytics.etl import (
-    aggregate_daily, run, transform_deposits, transform_payments,
+    aggregate_daily, daily_changes, run, separate_live_keys, transform,
+    transform_deposits, transform_payments,
     transform_settlements,
 )
 
@@ -46,7 +47,7 @@ def payout_row(**changes):
            "completed_at": NOW, "status": "PAID", "transfer_status": "SUCCEEDED",
            "transfer_amount": Decimal(900), "attempt_count": 1,
            "failure_reason": None, "approval_mode": "AUTO",
-           "platform_fee_amount": Decimal(100),
+           "platform_payout_amount": Decimal(100),
            "seller_settlement_amount": Decimal(900)}
     row.update(changes)
     return row
@@ -71,6 +72,8 @@ class FakeCursor:
         self.fail_write = fail_write
         self.last_query = ""
         self.writes = []
+        self.previous = {}
+        self.acquired = 1
 
     def __enter__(self):
         return self
@@ -81,7 +84,12 @@ class FakeCursor:
     def execute(self, query):
         self.last_query = query
 
+    def fetchone(self):
+        return {"acquired": self.acquired}
+
     def fetchall(self):
+        if self.last_query.startswith("SELECT * FROM bank_analytics_db."):
+            return self.previous.get(self.last_query.split("`")[1], [])
         if "SELECT p.*, m.payload" in self.last_query:
             return self.source["payments"]
         if "SELECT p.*, s.contract_id" in self.last_query:
@@ -254,6 +262,45 @@ class EtlTests(unittest.TestCase):
                     run(conn)
                 self.assertTrue(conn.rolled_back)
                 self.assertFalse(conn.committed)
+
+    def test_live_collision_and_daily_changes(self):
+        previous = transform(self.source, NOW)
+        separate_live_keys(previous)
+        cursor = FakeCursor(self.source)
+        cursor.previous = previous
+        repeat = transform(self.source, NOW)
+        separate_live_keys(repeat)
+        self.assertEqual(daily_changes(cursor, repeat, NOW), [])
+
+        canceled_at = NOW + timedelta(days=1)
+        source = dict(
+            self.source,
+            payments=[payment_row(payment_id="WD-MOCK-000001",
+                                  order_payment_id="WD-MOCK-000001",
+                                  payment_status="CANCELED", canceled_at=canceled_at,
+                                  order_revision=2, source_revision=2,
+                                  cancel_amount_krw=1000, canceled_amount_krw=1000)],
+            payouts=[payout_row(transfer_status="FAILED", completed_at=None)],
+            deposits=[deposit_row(bank_transaction_ref="WD-BANK-000001")],
+        )
+        rows = transform(source, NOW)
+        separate_live_keys(rows)
+        payment = rows["analytics_payment"][0]
+        self.assertEqual(payment["payment_record_id"], -1)
+        self.assertEqual(rows["analytics_settlement"][0]["payment_record_id"], -1)
+        self.assertTrue(payment["payment_id"].startswith("WD-LIVE-"))
+        self.assertTrue(rows["analytics_deposit"][0]["bank_transaction_ref"].startswith("WD-LIVE-"))
+        changes = {row["stat_date"]: row for row in daily_changes(cursor, rows, NOW)}
+        self.assertEqual(changes[NOW.date()]["merchant_paid_amount"], -900)
+        self.assertEqual(changes[canceled_at.date()]["cancel_amount"], 1000)
+        self.assertEqual(changes[canceled_at.date()]["net_sales"], -1000)
+
+    def test_concurrent_run_skips_writes(self):
+        connection = FakeConnection(self.source)
+        connection.fake_cursor.acquired = 0
+        self.assertIsNone(run(connection))
+        self.assertEqual(connection.fake_cursor.writes, [])
+        self.assertFalse(connection.committed)
 
     def test_write_failure_rolls_back(self):
         conn = FakeConnection(self.source, fail_write=True)

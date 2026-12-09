@@ -1,4 +1,6 @@
 # 담당자: 최윤하 | 날짜: 2026-12-07 | 기능: 관측이 확인된 정보계 데이터로 기존 모델을 실행하고 리포트 결과를 구성한다.
+# 담당자: 최윤하 | 날짜: 2026-12-10 | 기능: 통계 리포트에 카드 이용 특성과 업종별 카드사 분포를 추가한다.
+# 담당자: 최윤하 | 날짜: 2026-12-10 | 기능: 간편결제, 시간대, 거래 사후 결과 및 플랫폼 집중도를 통계 리포트에 제공한다.
 """Information-system adapters for saved report models."""
 
 from dataclasses import dataclass
@@ -22,6 +24,11 @@ from analytics.api.reports import (
 )
 from analytics.report_weather import weather_inputs
 from analytics.transaction_preprocessing import COMMON_COLUMNS, standardize_transactions
+from analytics.transaction_statistics import (
+    CARD_DIMENSIONS, calculate_card_statistics, calculate_woori_card_statistics,
+    calculate_cancellation_statistics, calculate_service_statistics, calculate_easy_pay_statistics,
+    calculate_easy_pay_trend, calculate_payment_pattern, calculate_platform_concentration,
+)
 
 ARTIFACTS = Path(__file__).resolve().parents[2] / "artifacts"
 MAX_PAYMENTS = 100_000
@@ -293,10 +300,93 @@ class AnalysisResult[T](BaseModel):
     metadata: AnalysisMetadata
 
 
+class CardDimensionRow(BaseModel):
+    value: str
+    payment_amount: str
+    transaction_count: int
+    amount_share: float | None
+    count_share: float | None
+    avg_payment_amount: float | None
+
+
+class WooriCardRow(BaseModel):
+    industry: str | None
+    total_card_amount: str
+    total_card_count: int
+    woori_amount: str
+    woori_count: int
+    woori_amount_share: float
+    woori_count_share: float
+
+
+class IndustryCardIssuers(BaseModel):
+    industry: str | None
+    issuers: list[CardDimensionRow]
+
+
+class CardStatistics(BaseModel):
+    dimensions: dict[str, list[CardDimensionRow]]
+    issuers_by_industry: list[IndustryCardIssuers]
+    woori_by_industry: list[WooriCardRow]
+
+
+class EasyPayPoint(BaseModel):
+    date: date
+    easy_pay_amount: str
+    easy_pay_count: int
+    easy_pay_amount_share: float | None
+    easy_pay_count_share: float | None
+
+
+class PaymentPatternRow(BaseModel):
+    value: str
+    gross_sales: str
+    transaction_count: int
+    daily_avg_sales: float | None
+    daily_avg_count: float | None
+
+
+class CancellationStatistics(BaseModel):
+    observation_days: int
+    eligible_count: int
+    excluded_count: int
+    canceled_count: int
+    cancel_count_rate: float | None
+    cancel_amount_rate: float | None
+    cancel_elapsed_days: float | None
+
+
+class ServiceStatistics(BaseModel):
+    valid_count: int
+    completed_count: int
+    unconfirmed_count: int
+    completion_rate: float | None
+    completion_elapsed_days: float | None
+
+
+class PlatformConcentration(BaseModel):
+    platform_count: int
+    top1_share: float | None
+    top3_share: float | None
+    top5_share: float | None
+
+
+class PaymentDetails(BaseModel):
+    easy_pay_dimensions: dict[str, list[CardDimensionRow]]
+    easy_pay_trend: list[EasyPayPoint]
+    payment_patterns: dict[str, list[PaymentPatternRow]]
+    cancellation: CancellationStatistics | None
+    service: ServiceStatistics | None
+    outcome_through: date | None
+    platform_concentration: PlatformConcentration
+
+
 class StatisticsData(BaseModel):
     summary: Response[Summary]
     trends: list[Point]
     settlements: PayoutBreakdown
+    card_statistics: AnalysisResult[CardStatistics]
+    payment_details: AnalysisResult[PaymentDetails]
 
 
 class ForecastPoint(BaseModel):
@@ -398,14 +488,17 @@ def analysis_metadata(period, where):
     return AnalysisMetadata(start_date=period.start_date, end_date=period.end_date, filters=where)
 
 
-# 담당자: 최윤하 | 날짜: 2026-12-06 | 기능: 검증된 조건으로 분석에 필요한 결제 행만 읽고 기존 전처리를 적용한다.
-def read_payments(cursor, where, start, end):
+# 담당자: 최윤하 | 날짜: 2026-12-10 | 기능: 검증된 조건과 카드 결제 제한을 적용해 분석에 필요한 결제를 조회한다.
+def read_payments(cursor, where, start, end, *, cards_only=False):
     columns = ", ".join(
         "CAST(payment_record_id AS CHAR) AS transaction_key" if name == "transaction_key" else name
         for name in COMMON_COLUMNS
     )
+    condition = "payment_date BETWEEN %s AND %s"
+    if cards_only:
+        condition += " AND card_amount_krw > 0"
     return select(
-        cursor, "analytics_payment", columns, where, "payment_date BETWEEN %s AND %s",
+        cursor, "analytics_payment", columns, where, condition,
         (start, end), f"LIMIT {MAX_PAYMENTS + 1}",
     )
 
@@ -461,8 +554,8 @@ def prepare_observed(period, scope, *, include_selected=False):
     return prepared
 
 
-# 담당자: 최윤하 | 날짜: 2026-12-06 | 기능: 선택 기간의 결제만 사용하는 분석을 일별 관측 테이블과 독립적으로 준비한다.
-def prepare_selected(period, scope):
+# 담당자: 최윤하 | 날짜: 2026-12-10 | 기능: 선택 기간의 전체 결제 또는 카드 결제를 일별 관측 테이블과 독립적으로 준비한다.
+def prepare_selected(period, scope, *, cards_only=False):
     where = filters(scope, period)
     metadata = analysis_metadata(period, where)
     today = pd.Timestamp.now(tz="Asia/Seoul").date()
@@ -470,7 +563,7 @@ def prepare_selected(period, scope):
     if period.start_date > end:
         return metadata, None, None
     with report_cursor() as cursor:
-        rows = read_payments(cursor, where, period.start_date, end)
+        rows = read_payments(cursor, where, period.start_date, end, cards_only=cards_only)
     frame, failure = standardize_report_rows(rows)
     if frame is not None and not frame.empty:
         metadata.through = frame["payment_date"].max().date()
@@ -512,12 +605,145 @@ def observed_merchants(prepared):
     return run_model(merchant_rows, historical, daily, cutoff)
 
 
-# 담당자: 최윤하 | 날짜: 2026-12-06 | 기능: 인가된 조회 범위의 기본 통계를 독립적으로 계산한다.
+def payment_dimension_rows(rows, dimension):
+    return [
+        CardDimensionRow(
+            value=row[dimension],
+            payment_amount=str(row["payment_amount"]),
+            transaction_count=row["transaction_count"],
+            amount_share=metric(row["amount_share"]),
+            count_share=metric(row["count_share"]),
+            avg_payment_amount=metric(row["avg_payment_amount"]),
+        )
+        for row in rows.to_dict("records")
+    ]
+
+
+def card_dimension_rows(frame, period, dimension):
+    rows = calculate_card_statistics(frame, period.start_date, period.end_date, dimension)
+    return payment_dimension_rows(rows, dimension)
+
+
+# 담당자: 최윤하 | 날짜: 2026-12-10 | 기능: 권한 범위 안의 선택 기간 결제에서 카드 상세 분포와 업종별 카드사 비중을 집계한다.
+def get_card_statistics(period: Period, scope: Scope) -> AnalysisResult[CardStatistics]:
+    metadata, frame, failure = prepare_selected(period, scope, cards_only=True)
+    if failure:
+        return AnalysisResult[CardStatistics](metadata=metadata, **unavailable(failure))
+    if frame is None or not frame["card_amount_krw"].gt(0).any():
+        return AnalysisResult[CardStatistics](status="NO_DATA", metadata=metadata)
+
+    dimensions = {
+        dimension: card_dimension_rows(frame, period, dimension)
+        for dimension in sorted(CARD_DIMENSIONS)
+    }
+    issuers_by_industry = [
+        IndustryCardIssuers(
+            industry=industry if pd.notna(industry) else None,
+            issuers=card_dimension_rows(group, period, "card_issuer"),
+        )
+        for industry, group in frame.groupby("industry", dropna=False)
+    ]
+    rows = calculate_woori_card_statistics(frame, period.start_date, period.end_date)
+    woori_by_industry = [
+        WooriCardRow.model_validate({
+            **row,
+            "industry": row["industry"] if pd.notna(row["industry"]) else None,
+            "total_card_amount": str(row["total_card_amount"]),
+            "woori_amount": str(row["woori_amount"]),
+        })
+        for row in rows.to_dict("records")
+    ]
+    return AnalysisResult[CardStatistics](
+        status="READY", metadata=metadata,
+        data=CardStatistics(
+            dimensions=dimensions, issuers_by_industry=issuers_by_industry,
+            woori_by_industry=woori_by_industry,
+        ),
+    )
+
+
+# 담당자: 최윤하 | 날짜: 2026-12-10 | 기능: 선택 기간 결제에서 간편결제, 시간 패턴, 취소·완료 현황과 매출 집중도를 집계한다.
+def payment_detail_rows(frame, start, end, cutoff):
+    easy_pay_dimensions = {
+        dimension: payment_dimension_rows(
+            calculate_easy_pay_statistics(frame, start, end, dimension), dimension,
+        )
+        for dimension in ("easy_pay_provider", "easy_pay_funding_type")
+    }
+    easy_pay_trend = [
+        EasyPayPoint(
+            date=row["period_date"].date(),
+            easy_pay_amount=str(row["easy_pay_amount"]),
+            easy_pay_count=row["easy_pay_count"],
+            easy_pay_amount_share=metric(row["easy_pay_amount_share"]),
+            easy_pay_count_share=metric(row["easy_pay_count_share"]),
+        )
+        for row in calculate_easy_pay_trend(frame, start, end).to_dict("records")
+    ]
+    payment_patterns = {}
+    holiday_dates = calendar(start, end)
+    for dimension in ("hour", "day_type"):
+        rows = calculate_payment_pattern(frame, start, end, dimension, holiday_dates=holiday_dates)
+        payment_patterns[dimension] = [
+            PaymentPatternRow(
+                value=str(row[dimension]),
+                gross_sales=str(row["gross_sales"]),
+                transaction_count=row["transaction_count"],
+                daily_avg_sales=metric(row["daily_avg_sales"]),
+                daily_avg_count=metric(row["daily_avg_count"]),
+            )
+            for row in rows.to_dict("records")
+        ]
+
+    outcome_through = min(end, cutoff.date() - timedelta(days=1))
+    cancellation = service = None
+    if start <= outcome_through:
+        canceled = calculate_cancellation_statistics(frame, start, outcome_through, cutoff).iloc[0]
+        completed = calculate_service_statistics(frame, start, outcome_through, cutoff).iloc[0]
+        cancellation = CancellationStatistics.model_validate({
+            field: metric(canceled[field]) for field in CancellationStatistics.model_fields
+        })
+        service = ServiceStatistics.model_validate({
+            field: metric(completed[field]) for field in ServiceStatistics.model_fields
+        })
+
+    platforms = (
+        frame.dropna(subset=["platform_id"]).groupby("platform_id", as_index=False)["payment_amount"]
+        .sum().rename(columns={"payment_amount": "gross_sales"})
+    )
+    concentration = calculate_platform_concentration(platforms)
+    return PaymentDetails(
+        easy_pay_dimensions=easy_pay_dimensions, easy_pay_trend=easy_pay_trend,
+        payment_patterns=payment_patterns, cancellation=cancellation, service=service,
+        outcome_through=outcome_through if cancellation is not None else None,
+        platform_concentration=PlatformConcentration(
+            platform_count=len(platforms), **{key: metric(value) for key, value in concentration.items()},
+        ),
+    )
+
+
+# 담당자: 최윤하 | 날짜: 2026-12-10 | 기능: 인가된 조회 범위의 추가 결제 통계를 기본 통계와 독립적으로 반환한다.
+def get_payment_details(period: Period, scope: Scope) -> AnalysisResult[PaymentDetails]:
+    metadata, frame, failure = prepare_selected(period, scope)
+    if failure:
+        return AnalysisResult[PaymentDetails](metadata=metadata, **unavailable(failure))
+    if frame is None or frame.empty:
+        return AnalysisResult[PaymentDetails](status="NO_DATA", metadata=metadata)
+    cutoff = pd.Timestamp.now(tz="Asia/Seoul").normalize().tz_localize(None)
+    end = min(period.end_date, cutoff.date())
+    return AnalysisResult[PaymentDetails](
+        metadata=metadata, **run_model(payment_detail_rows, frame, period.start_date, end, cutoff),
+    )
+
+
+# 담당자: 최윤하 | 날짜: 2026-12-10 | 기능: 인가된 조회 범위의 기본 통계와 결제 상세 통계를 하나의 리포트로 반환한다.
 def get_statistics_report(period: Period, scope: Scope) -> AnalysisResult[StatisticsData]:
     where = filters(scope, period)
     summary = get_summary(period, scope)
     data = StatisticsData(
         summary=summary, trends=get_trends(period, scope).data, settlements=get_settlements(period, scope).data,
+        card_statistics=get_card_statistics(period, scope),
+        payment_details=get_payment_details(period, scope),
     )
     return AnalysisResult[StatisticsData](
         status=summary.status, data=data, metadata=analysis_metadata(period, where),

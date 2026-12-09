@@ -1,4 +1,6 @@
 # 담당자: 최윤하 | 날짜: 2026-12-08 | 기능: 인가된 금융 질문의 조회 기간을 정하고 현재 질문의 대상 선별과 이전 대화의 대상 참조를 구분한다.
+# 담당자: 최윤하 | 날짜: 2026-12-10 | 기능: 원격 Planner를 우선 사용하고 추천 질문은 연결 실패 시 로컬 계획으로 실행한다.
+# 담당자: 최윤하 | 날짜: 2026-12-10 | 기능: 대체 계획 사용 여부를 채팅 응답 메타데이터에 반환한다.
 from datetime import UTC, datetime, timedelta
 import os
 from time import perf_counter
@@ -11,7 +13,9 @@ from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from analytics.api.reports import Access, Period, default_report_period, filters, latest_observation, report_cursor, select
 from analytics.etl import SEOUL_OFFSET
-from analytics.financial_agent import RemotePlanner, build_agent, build_entity_guard, grounded_calls, selection_link
+from analytics.financial_agent import (
+    RemotePlanner, build_agent, build_entity_guard, grounded_calls, is_preset_question, selection_link,
+)
 from analytics.financial_contract import AnalysisPlan, validate_call
 from analytics.financial_context import follow_up, next_context, planner_industry_map, read_context, write_context
 from analytics.financial_response import present, response, safe_json
@@ -92,8 +96,9 @@ def chat(
         context = read_context(request.context_token, signing_key, user, role, scope)
         if context is None:
             return to_http(response("clarify", "대화 문맥이 만료되었거나 유효하지 않습니다. 새 분석을 시작해 주세요."), status_code=409)
+    preset = is_preset_question(request.question)
     link = selection_link(request.question)
-    if user and context is None and not link:
+    if user and not preset and context is None and not link:
         continued = follow_up(request.question, None)
         if continued.message:
             return to_http(response("clarify", continued.message))
@@ -110,7 +115,7 @@ def chat(
         return to_http(response("no_data", "정보계에서 조회 가능한 결제 데이터가 없습니다."))
     url = os.getenv("ANALYTICS_PLANNER_URL", "http://127.0.0.1:18001")
     key = os.getenv("ANALYTICS_PLANNER_KEY")
-    if not url or not key:
+    if not preset and (not url or not key):
         return to_http(
             response("error", "금융 AI Planner 설정을 확인해 주세요.", as_of.isoformat()), status_code=503,
         )
@@ -134,7 +139,7 @@ def chat(
         mode="json", include={"start_date", "end_date"},
     ) if default_period else None
     continued = None
-    if user and (context or link):
+    if user and not preset and (context or link):
         context_question = request.question
         explicit_target = any(entity_guard[3](request.question).values())
         if link and not explicit_target:
@@ -160,7 +165,7 @@ def chat(
     if continued and continued.period is not None:
         period_for_plan = continued.period
     workflow = build_agent(
-        RemotePlanner(url, key, timeout=85),
+        RemotePlanner(url, key, timeout=85) if url and key else None,
         registry(scope, as_of, request.question, forecast_through=default_period.end_date if default_period else None),
         AnalysisPlan.model_validate,
         validate_call, safe_json, present, check_scope=check_scope, entity_guard=entity_guard,
@@ -172,6 +177,7 @@ def chat(
         "context_resolved": context_resolved,
     })
     payload = result["response"]
+    payload["metadata"]["used_local_plan"] = result.get("used_local_plan", False)
     if user and signing_key:
         state = next_context(result, context, continued=continued)
         if state:
