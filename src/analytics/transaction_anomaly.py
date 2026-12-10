@@ -1,4 +1,5 @@
 # 플랫폼 복합 이상징후 탐지 서비스 모듈
+# 담당자: 최윤하 | 날짜: 2026-12-10 | 기능: 할부 개월 수가 누락된 거래를 미확인으로 처리해 이상징후 집계를 계속한다.
 import numpy as np
 import pandas as pd
 import joblib
@@ -13,6 +14,7 @@ MIN_CANCEL_COUNT = 5
 PAYMENT_FEATURES = ['count_log_ratio', 'sales_log_ratio', 'amount_log_ratio', 'count_z', 'sales_z', 'amount_z', 'zero_transactions', 'amount_available', 'log_reference_daily_count', 'reference_days', 'active_merchant_log_ratio', 'merchant_hhi_delta', 'merchant_data_coverage', 'merchant_hhi_available', 'active_merchants_available', 'easy_pay_share', 'easy_pay_share_delta', 'easy_pay_data_coverage', 'installment_share', 'installment_share_delta', 'installment_data_coverage', 'credit_card_share', 'credit_card_share_delta', 'credit_card_data_coverage', 'holiday_share', 'holiday_share_delta']
 CANCEL_FEATURES = ['current_cancel_rate', 'reference_cancel_rate', 'cancel_rate_delta', 'cancel_rate_log_ratio', 'cancel_z', 'reference_cancel_rate_std', 'count_log_ratio', 'log_current_count', 'log_reference_daily_count', 'reference_days', 'holiday_share', 'holiday_share_delta']
 
+# 담당자: 최윤하 | 날짜: 2026-12-10 | 기능: 결제 특성별 집계에서 할부 정보가 없는 거래를 할부 건수에서 제외한다.
 def build_anomaly_daily_panel(
     frame,
     coverage,
@@ -83,7 +85,7 @@ def build_anomaly_daily_panel(
     ).astype(int)
 
     source["installment_flag"] = (
-        installment.gt(1)
+        installment.gt(1).fillna(False)
     ).astype(int)
 
     # 신용·체크카드 특성
